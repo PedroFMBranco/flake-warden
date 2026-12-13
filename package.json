@@ -11,14 +11,18 @@
     "test": "node --test \"src/**/*.test.ts\"",
     "demo": "vitest run",
     "census": "node scripts/census.ts",
-    "detect": "node scripts/detect.ts",
+    "detect": "node src/cli.ts detect",
     "check:detector": "node scripts/check-detector.ts",
     "check:demo": "node scripts/check-demo-words.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "fw": "node src/cli.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "bin": {
+    "flake-warden": "src/cli.ts"
   }
 }

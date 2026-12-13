@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { detect } from '../src/detect.ts';
-import { readHistory, runsFromHistory, testIdOf } from './history.ts';
+import { readHistory, runsFromHistory, testIdOf } from '../src/sources/census.ts';
 
 interface Manifest {
   planted: { file: string; name: string; cause: string }[];

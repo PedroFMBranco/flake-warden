@@ -1,30 +1,45 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { DEFAULT_OPTIONS, detect, type Detection } from '../src/detect.ts';
-import type { Run } from '../src/observation.ts';
-import { defaultBranch, githubApi, runsFromGitHub } from '../src/sources/github.ts';
-import { readHistory, runsFromHistory } from './history.ts';
+import { UsageError } from '../cli-error.ts';
+import { DEFAULT_OPTIONS, detect, type Detection } from '../detect.ts';
+import type { Run } from '../observation.ts';
+import { defaultBranch, githubApi, runsFromGitHub } from '../sources/github.ts';
+import { readHistory, runsFromHistory } from '../sources/census.ts';
 
-const usage = `usage:
-  node scripts/detect.ts --history out/history.jsonl [--json]
-  GITHUB_TOKEN=... node scripts/detect.ts --github owner/repo [--days 14] [--json]
+export const summary = 'sort tests into flaky, broken, watching and stable';
+
+export const usage = `usage:
+  flake-warden detect --history out/history.jsonl [--json]
+  GITHUB_TOKEN=... flake-warden detect --github owner/repo [--days 14] [--json]
 
 options:
   --min-failures N      failures on mixed commits before a test is flaky (default ${DEFAULT_OPTIONS.minFailures})
   --min-broken-runs N   all-failed runs on the newest commit before a test is broken (default ${DEFAULT_OPTIONS.minBrokenRuns})`;
 
-const { values } = parseArgs({
-  options: {
-    history: { type: 'string' },
-    github: { type: 'string' },
-    days: { type: 'string', default: '14' },
-    json: { type: 'boolean', default: false },
-    'min-failures': { type: 'string', default: String(DEFAULT_OPTIONS.minFailures) },
-    'min-broken-runs': { type: 'string', default: String(DEFAULT_OPTIONS.minBrokenRuns) },
-  },
-});
+export async function run(args: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      history: { type: 'string' },
+      github: { type: 'string' },
+      days: { type: 'string', default: '14' },
+      json: { type: 'boolean', default: false },
+      'min-failures': { type: 'string', default: String(DEFAULT_OPTIONS.minFailures) },
+      'min-broken-runs': { type: 'string', default: String(DEFAULT_OPTIONS.minBrokenRuns) },
+    },
+  });
 
-async function loadRuns(): Promise<{ runs: Run[]; branch?: string }> {
+  const { runs, branch } = await loadRuns(values);
+  const detection = detect(runs, {
+    minFailures: Number(values['min-failures']),
+    minBrokenRuns: Number(values['min-broken-runs']),
+    ...(branch ? { branch } : {}),
+  });
+  if (values.json) console.log(JSON.stringify(detection, null, 2));
+  else print(detection);
+}
+
+async function loadRuns(values: { history?: string; github?: string; days: string }): Promise<{ runs: Run[]; branch?: string }> {
   if (values.history) return { runs: runsFromHistory(readHistory(readFileSync(values.history, 'utf8'))) };
   if (values.github) {
     const token = process.env.GITHUB_TOKEN;
@@ -33,8 +48,7 @@ async function loadRuns(): Promise<{ runs: Run[]; branch?: string }> {
     const since = new Date(Date.now() - Number(values.days) * 86_400_000);
     return { runs: await runsFromGitHub(api, { repo: values.github, since }), branch: await defaultBranch(api, values.github) };
   }
-  console.error(usage);
-  process.exit(2);
+  throw new UsageError();
 }
 
 function hours(ms: number): string {
@@ -62,18 +76,4 @@ function print(d: Detection): void {
     console.log(`\nwatching: failed, but not enough evidence yet`);
     for (const id of d.watching) console.log(`  ${id}`);
   }
-}
-
-try {
-  const { runs, branch } = await loadRuns();
-  const detection = detect(runs, {
-    minFailures: Number(values['min-failures']),
-    minBrokenRuns: Number(values['min-broken-runs']),
-    ...(branch ? { branch } : {}),
-  });
-  if (values.json) console.log(JSON.stringify(detection, null, 2));
-  else print(detection);
-} catch (error) {
-  console.error((error as Error).message);
-  process.exit(1);
 }

@@ -1,8 +1,8 @@
 // One line of out/history.jsonl: one test in one census run.
 
-import type { Failure, Outcome, Run } from '../src/observation.ts';
+import type { Failure, Outcome, Run } from '../observation.ts';
 
-export { testIdOf } from '../src/observation.ts';
+export { testIdOf } from '../observation.ts';
 
 export interface HistoryRecord {
   runIndex: number;

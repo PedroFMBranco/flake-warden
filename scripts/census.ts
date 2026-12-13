@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { testIdOf, type HistoryRecord } from './history.ts';
+import { testIdOf, type HistoryRecord } from '../src/sources/census.ts';
 import { parseJUnit } from '../src/junit.ts';
 import type { StartedTest } from './run-order-reporter.ts';
 
