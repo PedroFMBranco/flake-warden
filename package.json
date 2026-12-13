@@ -8,8 +8,11 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "demo": "vitest run",
     "census": "node scripts/census.ts",
+    "detect": "node scripts/detect.ts",
+    "check:detector": "node scripts/check-detector.ts",
     "check:demo": "node scripts/check-demo-words.ts",
     "typecheck": "tsc --noEmit"
   },

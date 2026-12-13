@@ -1,0 +1,155 @@
+// Reads CI history from GitHub Actions: one Run per job attempt that uploaded a flake-warden artifact.
+// The workflow names each artifact flake-warden-<attempt>-<job>, so a re-run never collides with the
+// attempt before it, and the attempt number does not depend on how GitHub lists re-runs.
+
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseJUnit } from '../junit.ts';
+import { testIdOf, type Run } from '../observation.ts';
+
+export interface GitHubApi {
+  json<T>(path: string): Promise<T>;
+  /** Downloads a zip archive and returns its text files by path. */
+  files(path: string): Promise<Map<string, string>>;
+}
+
+export interface GitHubSourceOptions {
+  repo: string;
+  since: Date;
+  artifactPrefix?: string;
+}
+
+interface WorkflowRun {
+  id: number;
+  head_sha: string;
+  head_branch: string | null;
+  event: string;
+}
+
+interface Artifact {
+  id: number;
+  name: string;
+  expired: boolean;
+  created_at: string;
+}
+
+interface Job {
+  name: string;
+  run_attempt: number;
+  started_at: string;
+  completed_at: string | null;
+}
+
+const PAGE = 100;
+const MAX_PAGES = 10;
+const VITEST_UNHANDLED = 'vitest unhandled errors';
+
+export async function defaultBranch(api: GitHubApi, repo: string): Promise<string> {
+  return (await api.json<{ default_branch: string }>(`/repos/${repo}`)).default_branch;
+}
+
+// A pull_request run tests a merge of the head with the base, not head_sha, and two runs on one head can
+// test different merges. Only attempts of the same run share that merge, so each run is its own code key.
+function codeKey(run: WorkflowRun): string {
+  return run.event === 'pull_request' || run.event === 'pull_request_target' ? `${run.head_sha}+merge-${run.id}` : run.head_sha;
+}
+
+export async function runsFromGitHub(api: GitHubApi, options: GitHubSourceOptions): Promise<Run[]> {
+  const prefix = options.artifactPrefix ?? 'flake-warden';
+  const artifactName = new RegExp(`^${prefix}-(\\d+)-(.+)$`);
+  const created = options.since.toISOString().slice(0, 10);
+  const runs: Run[] = [];
+
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const { workflow_runs } = await api.json<{ workflow_runs: WorkflowRun[] }>(
+      `/repos/${options.repo}/actions/runs?status=completed&created=>=${created}&per_page=${PAGE}&page=${page}`,
+    );
+    for (const workflowRun of workflow_runs) {
+      const { artifacts } = await api.json<{ artifacts: Artifact[] }>(
+        `/repos/${options.repo}/actions/runs/${workflowRun.id}/artifacts?per_page=${PAGE}`,
+      );
+      const ours = artifacts.flatMap((a) => {
+        const match = !a.expired && a.name.match(artifactName);
+        return match ? [{ artifact: a, attempt: Number(match[1]), job: match[2] }] : [];
+      });
+      if (ours.length === 0) continue;
+
+      const jobsByAttempt = new Map<number, Job[]>();
+      for (const attempt of new Set(ours.map((o) => o.attempt))) {
+        const { jobs } = await api.json<{ jobs: Job[] }>(
+          `/repos/${options.repo}/actions/runs/${workflowRun.id}/attempts/${attempt}/jobs?per_page=${PAGE}`,
+        );
+        jobsByAttempt.set(attempt, jobs);
+      }
+      for (const { artifact, attempt, job } of ours) {
+        const files = await api.files(`/repos/${options.repo}/actions/artifacts/${artifact.id}/zip`);
+        const tests = [...files]
+          .filter(([path]) => path.endsWith('.xml'))
+          .flatMap(([, xml]) => parseJUnit(xml))
+          .filter((c) => c.file !== VITEST_UNHANDLED)
+          .map(({ file, name, ...rest }) => ({ testId: testIdOf(file, name), ...rest }));
+        runs.push({
+          runId: `${workflowRun.id}/${job}`,
+          attempt,
+          commit: codeKey(workflowRun),
+          ...(workflowRun.head_branch ? { branch: workflowRun.head_branch } : {}),
+          ...timing(jobsByAttempt.get(attempt)!, job, artifact.created_at),
+          tests,
+        });
+      }
+    }
+    if (workflow_runs.length < PAGE) break;
+    if (page === MAX_PAGES) console.warn(`stopped at ${MAX_PAGES * PAGE} workflow runs, the API's limit for one query; use fewer days`);
+  }
+  return runs;
+}
+
+// The job's own wall time when its display name is its id (no `name:` in the workflow), otherwise the
+// span of every job in that attempt, otherwise nothing better than the artifact's upload time.
+function timing(jobs: Job[], job: string, uploadedAt: string): { startedAt: string; durationMs: number } {
+  const inAttempt = jobs.filter((j) => j.completed_at);
+  const own = inAttempt.filter((j) => j.name === job);
+  const span = own.length > 0 ? own : inAttempt;
+  if (span.length === 0) return { startedAt: uploadedAt, durationMs: 0 };
+  const start = Math.min(...span.map((j) => Date.parse(j.started_at)));
+  const end = Math.max(...span.map((j) => Date.parse(j.completed_at!)));
+  return { startedAt: new Date(start).toISOString(), durationMs: end - start };
+}
+
+export function githubApi(token: string, base = 'https://api.github.com'): GitHubApi {
+  const headers = {
+    authorization: `Bearer ${token}`,
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+  };
+  async function get(path: string): Promise<Response> {
+    const response = await fetch(`${base}${path}`, { headers });
+    if (!response.ok) throw new Error(`GitHub ${response.status} for ${path}: ${(await response.text()).slice(0, 200)}`);
+    return response;
+  }
+  return {
+    json: async (path) => (await get(path)).json(),
+    files: async (path) => unzip(Buffer.from(await (await get(path)).arrayBuffer())),
+  };
+}
+
+export function unzip(archive: Buffer): Map<string, string> {
+  const dir = mkdtempSync(join(tmpdir(), 'flake-warden-'));
+  try {
+    writeFileSync(join(dir, 'archive.zip'), archive);
+    execFileSync('unzip', ['-q', '-o', 'archive.zip', '-d', 'out'], { cwd: dir });
+    const out = join(dir, 'out');
+    return new Map(
+      readdirSync(out, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => {
+          const full = join(entry.parentPath, entry.name);
+          return [full.slice(out.length + 1), readFileSync(full, 'utf8')] as const;
+        }),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

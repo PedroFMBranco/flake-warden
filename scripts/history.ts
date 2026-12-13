@@ -1,11 +1,8 @@
 // One line of out/history.jsonl: one test in one census run.
 
-export type Outcome = 'passed' | 'failed' | 'skipped';
+import type { Failure, Outcome, Run } from '../src/observation.ts';
 
-export interface Failure {
-  message: string;
-  stack: string[];
-}
+export { testIdOf } from '../src/observation.ts';
 
 export interface HistoryRecord {
   runIndex: number;
@@ -20,6 +17,22 @@ export interface HistoryRecord {
   failure?: Failure;
 }
 
-export function testIdOf(file: string, name: string): string {
-  return `${file} :: ${name}`;
+// Census runs have no commits and no re-runs: every run is attempt 1 of its own job on one working tree.
+export function runsFromHistory(records: HistoryRecord[]): Run[] {
+  return [...Map.groupBy(records, (r) => r.runIndex)].map(([runIndex, tests]) => {
+    const starts = tests.map((t) => Date.parse(t.startedAt));
+    const ends = tests.map((t) => Date.parse(t.startedAt) + t.durationMs);
+    return {
+      runId: `census-${runIndex}`,
+      attempt: 1,
+      commit: 'working-tree',
+      startedAt: new Date(Math.min(...starts)).toISOString(),
+      durationMs: Math.max(...ends) - Math.min(...starts),
+      tests: tests.map(({ testId, outcome, durationMs, failure }) => ({ testId, outcome, durationMs, ...(failure ? { failure } : {}) })),
+    };
+  });
+}
+
+export function readHistory(text: string): HistoryRecord[] {
+  return text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as HistoryRecord);
 }

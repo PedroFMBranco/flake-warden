@@ -1,0 +1,34 @@
+// What the detector reads: one attempt of one CI job, and every test result in it.
+
+export type Outcome = 'passed' | 'failed' | 'skipped';
+
+export interface Failure {
+  message: string;
+  stack: string[];
+}
+
+export interface TestResult {
+  testId: string;
+  outcome: Outcome;
+  durationMs: number;
+  failure?: Failure;
+}
+
+export interface Run {
+  /** The same for every attempt of one job in one workflow run, so a re-run shares it. */
+  runId: string;
+  /** 1 for the first attempt, 2 for the first re-run, and so on. */
+  attempt: number;
+  /** The code under test. Mixed results on one commit are what make a test flaky. */
+  commit: string;
+  /** The branch the run tested, when the source knows it. */
+  branch?: string;
+  startedAt: string;
+  /** Wall time of the job: what a re-run of this attempt costs. */
+  durationMs: number;
+  tests: TestResult[];
+}
+
+export function testIdOf(file: string, name: string): string {
+  return `${file} :: ${name}`;
+}

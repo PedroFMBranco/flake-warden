@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tool:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run check:demo
+
+  # The demo suite fails most runs on purpose. Its results feed the detector, so it never blocks.
+  # The artifact name carries the attempt number, which keeps a re-run from colliding with the
+  # attempt before it. Leave the job without a `name:` so its API name matches the artifact.
+  demo:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run --sequence.shuffle --reporter=default --reporter=junit --reporter=./scripts/run-order-reporter.ts --outputFile.junit=reports/junit.xml
+        env:
+          RUN_ORDER_FILE: reports/order.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flake-warden-${{ github.run_attempt }}-${{ github.job }}
+          path: reports/
+          retention-days: 30

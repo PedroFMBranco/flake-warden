@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { testIdOf, type HistoryRecord } from './history.ts';
-import { parseJUnit } from './junit.ts';
+import { parseJUnit } from '../src/junit.ts';
 import type { StartedTest } from './run-order-reporter.ts';
 
 interface PlantedTest {
@@ -15,6 +15,7 @@ interface PlantedTest {
 
 interface Manifest {
   planted: PlantedTest[];
+  broken: { file: string; name: string }[];
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,13 +29,16 @@ const { values } = parseArgs({
   options: {
     runs: { type: 'string', default: '50' },
     seed: { type: 'string', default: '1' },
+    'include-broken': { type: 'boolean', default: false },
   },
 });
 const runs = Number(values.runs);
 const firstSeed = Number(values.seed);
 
 const manifest = JSON.parse(readFileSync(join(root, 'eval', 'manifest.json'), 'utf8')) as Manifest;
+const includeBroken = values['include-broken'];
 const causeById = new Map(manifest.planted.map((t) => [testIdOf(t.file, t.name), t.cause]));
+const brokenIds = new Set(includeBroken ? manifest.broken.map((t) => testIdOf(t.file, t.name)) : []);
 
 rmSync(reportsDir, { recursive: true, force: true });
 mkdirSync(reportsDir, { recursive: true });
@@ -49,7 +53,8 @@ function runOnce(runIndex: number, seed: number): HistoryRecord[] {
   const junitFile = join(reportsDir, `run-${runIndex}.junit.xml`);
   const orderFile = join(reportsDir, `run-${runIndex}.order.json`);
   const env: NodeJS.ProcessEnv = { ...process.env, DEMO_SEED: String(seed), RUN_ORDER_FILE: orderFile };
-  delete env.DEMO_INCLUDE_PENDING;
+  if (includeBroken) env.DEMO_INCLUDE_PENDING = '1';
+  else delete env.DEMO_INCLUDE_PENDING;
   const result = spawnSync(
     process.execPath,
     [
@@ -119,15 +124,19 @@ process.stderr.write(`${process.stderr.isTTY ? '\r' : ''}${runs} runs in ${((Dat
 for (const id of causeById.keys()) {
   if (!seenCounts.has(id)) problems.push(`manifest test never ran: ${id}`);
 }
+for (const id of brokenIds) {
+  if (!seenCounts.has(id)) problems.push(`manifest test never ran: ${id}`);
+}
 
 const rows = [...seenCounts.keys()]
   .map((id) => {
     const fails = failCounts.get(id) ?? 0;
     const seen = seenCounts.get(id) ?? 0;
-    const cause = causeById.get(id);
+    const cause = brokenIds.has(id) ? 'broken' : causeById.get(id);
     const rate = fails / seen;
     let verdict = 'ok';
     if (seen !== runs) verdict = `FAIL (ran ${seen}/${runs})`;
+    else if (cause === 'broken') verdict = fails === runs ? 'ok' : 'FAIL (broken test passed)';
     else if (!cause && fails > 0) verdict = 'FAIL (stable test failed)';
     else if (cause && (fails === 0 || fails === runs)) verdict = 'FAIL (not intermittent)';
     else if (cause && (rate < TARGET_BAND.min || rate > TARGET_BAND.max)) verdict = 'warn (outside 10-40%)';

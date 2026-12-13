@@ -1,4 +1,4 @@
-import type { Failure, Outcome } from './history.ts';
+import type { Failure, Outcome } from './observation.ts';
 
 export interface JUnitCase {
   file: string;

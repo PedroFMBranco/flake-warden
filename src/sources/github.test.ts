@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { detect } from '../detect.ts';
+import { runsFromGitHub, unzip, type GitHubApi } from './github.ts';
+
+function junit(cases: Record<string, 'passed' | 'failed'>): string {
+  const body = Object.entries(cases)
+    .map(([name, outcome]) =>
+      outcome === 'failed'
+        ? `<testcase classname="demo/test/a.test.ts" name="${name}" time="0.012"><failure message="expected 1 to be 2">AssertionError</failure></testcase>`
+        : `<testcase classname="demo/test/a.test.ts" name="${name}" time="0.004"></testcase>`,
+    )
+    .join('');
+  return `<?xml version="1.0"?><testsuites><testsuite name="demo/test/a.test.ts">${body}</testsuite></testsuites>`;
+}
+
+// Response shapes follow the GitHub REST docs for workflow runs, artifacts and jobs, cut to the fields read.
+function fakeApi(): GitHubApi & { calls: string[] } {
+  const routes: Record<string, unknown> = {
+    '/repos/o/r/actions/runs?status=completed&created=>=2026-01-01&per_page=100&page=1': {
+      workflow_runs: [
+        { id: 11, head_sha: 'sha-a', head_branch: 'main', event: 'push' },
+        { id: 12, head_sha: 'sha-a', head_branch: 'main', event: 'push' },
+        { id: 13, head_sha: 'sha-b', head_branch: 'main', event: 'push' },
+        { id: 14, head_sha: 'sha-a', head_branch: 'feature', event: 'pull_request' },
+      ],
+    },
+    '/repos/o/r/actions/runs/11/artifacts?per_page=100': {
+      artifacts: [
+        { id: 101, name: 'flake-warden-1-test', expired: false, created_at: '2026-01-02T10:05:00Z' },
+        { id: 102, name: 'flake-warden-2-test', expired: false, created_at: '2026-01-02T10:15:00Z' },
+        { id: 103, name: 'coverage', expired: false, created_at: '2026-01-02T10:05:00Z' },
+      ],
+    },
+    '/repos/o/r/actions/runs/11/attempts/1/jobs?per_page=100': {
+      jobs: [
+        { name: 'test', run_attempt: 1, started_at: '2026-01-02T10:00:00Z', completed_at: '2026-01-02T10:05:00Z' },
+        { name: 'lint', run_attempt: 1, started_at: '2026-01-02T10:00:00Z', completed_at: '2026-01-02T10:01:00Z' },
+      ],
+    },
+    '/repos/o/r/actions/runs/11/attempts/2/jobs?per_page=100': {
+      jobs: [{ name: 'test', run_attempt: 2, started_at: '2026-01-02T10:10:00Z', completed_at: '2026-01-02T10:15:00Z' }],
+    },
+    '/repos/o/r/actions/runs/12/artifacts?per_page=100': {
+      artifacts: [{ id: 201, name: 'flake-warden-1-test', expired: false, created_at: '2026-01-03T09:02:00Z' }],
+    },
+    '/repos/o/r/actions/runs/12/attempts/1/jobs?per_page=100': {
+      jobs: [{ name: 'Unit tests (node 24)', run_attempt: 1, started_at: '2026-01-03T09:00:00Z', completed_at: '2026-01-03T09:02:00Z' }],
+    },
+    '/repos/o/r/actions/runs/13/artifacts?per_page=100': {
+      artifacts: [{ id: 301, name: 'flake-warden-1-test', expired: true, created_at: '2026-01-04T09:00:00Z' }],
+    },
+    '/repos/o/r/actions/runs/14/artifacts?per_page=100': {
+      artifacts: [{ id: 401, name: 'flake-warden-1-test', expired: false, created_at: '2026-01-05T09:01:00Z' }],
+    },
+    '/repos/o/r/actions/runs/14/attempts/1/jobs?per_page=100': {
+      jobs: [{ name: 'test', run_attempt: 1, started_at: '2026-01-05T09:00:00Z', completed_at: '2026-01-05T09:01:00Z' }],
+    },
+  };
+  const archives: Record<string, Record<string, string>> = {
+    '/repos/o/r/actions/artifacts/101/zip': { 'reports/junit.xml': junit({ 'saves an order': 'failed', 'lists orders': 'passed' }) },
+    '/repos/o/r/actions/artifacts/102/zip': { 'reports/junit.xml': junit({ 'saves an order': 'passed', 'lists orders': 'passed' }) },
+    '/repos/o/r/actions/artifacts/201/zip': {
+      'reports/junit.xml': junit({ 'saves an order': 'failed', 'lists orders': 'passed' }),
+      'reports/order.json': '[]',
+    },
+    '/repos/o/r/actions/artifacts/401/zip': {
+      'junit.xml': junit({ 'saves an order': 'passed', 'lists orders': 'passed' }).replace(
+        '</testsuites>',
+        '<testsuite name="vitest unhandled errors"><testcase classname="vitest unhandled errors" name="Unhandled rejection" time="0"><failure message="boom"/></testcase></testsuite></testsuites>',
+      ),
+    },
+  };
+  const calls: string[] = [];
+  return {
+    calls,
+    async json<T>(path: string) {
+      calls.push(path);
+      if (!(path in routes)) throw new Error(`unexpected request ${path}`);
+      return routes[path] as T;
+    },
+    async files(path) {
+      calls.push(path);
+      if (!(path in archives)) throw new Error(`unexpected download ${path}`);
+      return new Map(Object.entries(archives[path]));
+    },
+  };
+}
+
+test('builds one run per job attempt from flake-warden artifacts', async () => {
+  const api = fakeApi();
+  const runs = await runsFromGitHub(api, { repo: 'o/r', since: new Date('2026-01-01T00:00:00Z') });
+
+  assert.deepEqual(
+    runs.map((r) => ({ runId: r.runId, attempt: r.attempt, commit: r.commit, branch: r.branch, durationMs: r.durationMs, tests: r.tests.length })),
+    [
+      { runId: '11/test', attempt: 1, commit: 'sha-a', branch: 'main', durationMs: 300_000, tests: 2 },
+      { runId: '11/test', attempt: 2, commit: 'sha-a', branch: 'main', durationMs: 300_000, tests: 2 },
+      { runId: '12/test', attempt: 1, commit: 'sha-a', branch: 'main', durationMs: 120_000, tests: 2 },
+      { runId: '14/test', attempt: 1, commit: 'sha-a+merge-14', branch: 'feature', durationMs: 60_000, tests: 2 },
+    ],
+  );
+  assert.equal(runs[0].tests[0].testId, 'demo/test/a.test.ts :: saves an order');
+  assert.equal(runs[0].tests[0].failure?.message, 'expected 1 to be 2');
+  assert.ok(!api.calls.some((c) => c.includes('/artifacts/103/') || c.includes('/artifacts/301/')), 'foreign and expired artifacts are not downloaded');
+  assert.ok(!api.calls.some((c) => c.startsWith('/repos/o/r/actions/runs/13/attempts')), 'runs without our artifacts cost no jobs call');
+  assert.ok(!runs.some((r) => r.tests.some((t) => t.testId.startsWith('vitest unhandled errors'))), "Vitest's error suite is not a test");
+});
+
+test('the detector reads a re-run that flipped as flaky and charges it the failed attempt', async () => {
+  const runs = await runsFromGitHub(fakeApi(), { repo: 'o/r', since: new Date('2026-01-01T00:00:00Z') });
+  const d = detect(runs);
+  assert.deepEqual(d.flaky.map((t) => [t.testId, t.failures, t.rerunFlips, t.rerunCostMs]), [
+    ['demo/test/a.test.ts :: saves an order', 2, 1, 300_000],
+  ]);
+  assert.deepEqual(d.stable, ['demo/test/a.test.ts :: lists orders']);
+});
+
+test('unzip returns every file in the archive by its path', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fw-test-'));
+  try {
+    mkdirSync(join(dir, 'src', 'reports'), { recursive: true });
+    writeFileSync(join(dir, 'src', 'reports', 'junit.xml'), '<testsuites/>');
+    writeFileSync(join(dir, 'src', 'order.json'), '[]');
+    execFileSync('zip', ['-q', '-r', '../a.zip', '.'], { cwd: join(dir, 'src') });
+    const files = unzip(readFileSync(join(dir, 'a.zip')));
+    assert.deepEqual(Object.fromEntries(files), { 'order.json': '[]', 'reports/junit.xml': '<testsuites/>' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
