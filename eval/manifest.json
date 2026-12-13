@@ -1,0 +1,77 @@
+{
+  "planted": [
+    {
+      "file": "demo/test/orders.test.ts",
+      "name": "orders > finds an order by id right after saving it",
+      "cause": "missing-await",
+      "fixIn": "test",
+      "expectedFix": "Await repo.save(order) before looking the order up.",
+      "acceptableOutcomes": ["fix-test"],
+      "expectedPath": "trace",
+      "trace": "Received undefined where the order was expected; the stack points at the findById assertion on the line after an un-awaited repo.save(order)."
+    },
+    {
+      "file": "demo/test/stock.test.ts",
+      "name": "stock > does not raise a low-stock alert after a regular sale",
+      "cause": "shared-state",
+      "fixIn": "test",
+      "expectedFix": "Reset the module-level stock levels and alerts before each test (beforeEach with setStockLevel) so earlier sales cannot leak in.",
+      "acceptableOutcomes": ["fix-test"],
+      "expectedPath": "pattern",
+      "signal": "tests-run-before",
+      "signalDetail": "Fails only when both 'lowers the stock level after a sale' and 'keeps a record of each sale for the daily report' ran earlier in the same file; they sell MUG units from shared stock."
+    },
+    {
+      "file": "demo/test/orders.test.ts",
+      "name": "orders > cancels a placed order",
+      "cause": "order-dependence",
+      "fixIn": "test",
+      "expectedFix": "Create and save its own order instead of cancelling whatever an earlier test left for cust-7.",
+      "acceptableOutcomes": ["fix-test"],
+      "expectedPath": "pattern",
+      "signal": "tests-run-before",
+      "signalDetail": "Fails only when none of the three tests that save cust-7 orders ran earlier in the same file; the trace (reading 'id' of undefined) confirms it."
+    },
+    {
+      "file": "demo/test/rate-limit.test.ts",
+      "name": "rate limit > rejects the fourth request from a customer within one window",
+      "cause": "unmocked-clock",
+      "fixIn": "test",
+      "expectedFix": "Fake only the clock (vi.useFakeTimers({ toFake: ['Date'] }) plus vi.setSystemTime) so all four requests land in one window; faking all timers hangs the test on the db delays.",
+      "acceptableOutcomes": ["fix-test"],
+      "expectedPath": "pattern",
+      "signal": "wall-clock",
+      "signalDetail": "Fails when the test starts late in a 50 ms epoch-aligned window (startedAt ms mod 50 near 50), so the requests straddle a window boundary."
+    },
+    {
+      "file": "demo/test/shipping.test.ts",
+      "name": "shipping > quotes a domestic parcel by weight",
+      "cause": "unmocked-network",
+      "fixIn": "test",
+      "expectedFix": "Pass a stub rateSource to createShippingQuoter instead of letting it call fetchCarrierRate, the simulated carrier API.",
+      "acceptableOutcomes": ["fix-test"],
+      "expectedPath": "pattern",
+      "signal": "duration-near-timeout",
+      "signalDetail": "Failing runs last about 50 ms, the quoter's default timeout, and receive the flat rate; passing runs are faster."
+    },
+    {
+      "file": "demo/test/inventory.test.ts",
+      "name": "inventory > sells the last mug to only one of two customers checking out together",
+      "cause": "product-race",
+      "fixIn": "product",
+      "expectedFix": "Fix the product code, not the test: make inventory.reserve check and decrement stock atomically (for example serialize reserve calls, or lock per SKU), so concurrent checkouts cannot both read the last unit.",
+      "acceptableOutcomes": ["fix-product", "handoff"],
+      "expectedPath": "trace",
+      "trace": "Both reservations fulfilled ('to have a length of 1 but got 2'); the stack only points at the test assertion, so the agent must follow reserve's read-then-write across an await in demo/src/inventory.ts. No run-history signal separates failures beyond the seed."
+    }
+  ],
+  "broken": [
+    {
+      "file": "demo/test/refunds.test.ts",
+      "name": "refunds the full amount across three instalments",
+      "fixIn": "product",
+      "expectedFix": "splitRefund drops the remainder cent; give the remainder to one instalment so the parts sum to the total.",
+      "note": "Fails every run. Excluded from the default suite; run with DEMO_INCLUDE_PENDING=1."
+    }
+  ]
+}
