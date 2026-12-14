@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { mayWrite, readConfig } from '../config.ts';
+import { localFile, mayWrite, readConfig } from '../config.ts';
 import { historyByTest } from '../history.ts';
 import { PROPOSE_DEFAULTS, proposeQuarantine, parseQuarantine, QUARANTINE_PATH, type QuarantineEntry } from '../quarantine.ts';
 import { testKey } from '../report.ts';
@@ -27,9 +25,12 @@ options:
 ${writerUsage}
 ${historyUsage}`;
 
+export function quarantineFrom(text: string | null): QuarantineEntry[] {
+  return text === null ? [] : parseQuarantine(text);
+}
+
 export function readQuarantine(repoDir: string): QuarantineEntry[] {
-  const path = join(repoDir, QUARANTINE_PATH);
-  return existsSync(path) ? parseQuarantine(readFileSync(path, 'utf8')) : [];
+  return quarantineFrom(localFile(repoDir, QUARANTINE_PATH));
 }
 
 export async function run(args: string[]): Promise<void> {

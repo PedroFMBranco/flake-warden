@@ -99,6 +99,8 @@ A missing file means `observe`, enabled. An unknown level or an unknown key is a
 - It removes a quarantined test that passed each of at least 20 runs, and one that is now broken, so a real failure cannot hide there.
 - Every change is a pull request from its own branch. flake-warden never writes to the default branch and never merges.
 - `gate` applies a merged quarantine at every level. A quarantined test still runs; its failure is reported but does not block.
+- On a pull request, `gate --quarantine-ref origin/<base>` reads `.flaky/` from the base branch instead of the working tree, so a pull request that adds its own failing test to the quarantine still blocks. The demo workflow does this; on a push it reads the working tree.
+- A report with no test results fails the gate, so a test runner that crashed before writing results cannot pass.
 
 ## Pattern miner
 

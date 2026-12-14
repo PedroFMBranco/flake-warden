@@ -40,7 +40,7 @@ Each command reads history from a census (`--history out/history.jsonl`) or from
 |---|---|---|
 | `flake-warden detect` | Sorts every test into flaky, broken, watching or stable, with fail rates and hours lost | observe |
 | `flake-warden report` | Opens or updates one issue per flaky or broken test and writes a weekly summary | observe |
-| `flake-warden gate <junit.xml>` | Prints a note for a failing check; exits 1 only if a test outside the quarantine failed | observe |
+| `flake-warden gate <junit.xml>` | Prints a note for a failing check; exits 1 if a test outside the quarantine failed or the report holds no results | observe |
 | `flake-warden quarantine` | Proposes quarantine additions and removals as a pull request | quarantine |
 | `flake-warden mine` | Compares failed and passed runs of each flaky test and reports what separates them | observe |
 | `flake-warden investigate --test "<id>"` | Lets an agent fix one test, verified by re-runs, or hand it off | investigate |

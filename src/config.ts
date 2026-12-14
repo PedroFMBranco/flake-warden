@@ -28,9 +28,18 @@ export function parseConfig(text: string): Config {
   return { level: level as Level, enabled };
 }
 
+/** A missing file means the defaults. */
+export function configFrom(text: string | null): Config {
+  return text === null ? DEFAULT_CONFIG : parseConfig(text);
+}
+
 export function readConfig(repoDir: string): Config {
-  const path = join(repoDir, CONFIG_PATH);
-  return existsSync(path) ? parseConfig(readFileSync(path, 'utf8')) : DEFAULT_CONFIG;
+  return configFrom(localFile(repoDir, CONFIG_PATH));
+}
+
+export function localFile(repoDir: string, path: string): string | null {
+  const full = join(repoDir, path);
+  return existsSync(full) ? readFileSync(full, 'utf8') : null;
 }
 
 export function allows(config: Config, needed: Level): boolean {

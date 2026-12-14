@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -143,4 +143,31 @@ test('investigate refuses below level investigate, and does nothing when switche
   const off = workspace('inv-off', 'level: investigate\nenabled: false\n');
   assert.match(fw(['investigate', '--test', 'a.test.ts :: wobbles', '--repo-dir', off.dir, '--out', off.out]).stdout, /switched off/);
   assert.equal(existsSync(off.out), false);
+});
+
+test('gate with --quarantine-ref reads the quarantine from that ref, so a pull request cannot quarantine its own failure', () => {
+  const w = workspace('gate-ref', 'level: quarantine\n');
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], { cwd: w.dir, encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  git('add', '.flaky');
+  git('commit', '-q', '-m', 'base');
+  writeFileSync(join(w.dir, '.flaky', 'quarantine.yml'), '- test: "a.test.ts :: wobbles"\n  reason: r\n  added: 2026-01-01\n');
+  writeFileSync(join(w.dir, 'junit.xml'), junit);
+
+  assert.equal(fw(['gate', join(w.dir, 'junit.xml'), '--repo-dir', w.dir]).status, 0, 'the working tree quarantines it');
+  const fromBase = fw(['gate', join(w.dir, 'junit.xml'), '--repo-dir', w.dir, '--quarantine-ref', 'main']);
+  assert.equal(fromBase.status, 1, fromBase.stderr);
+  assert.match(fromBase.stdout, /`a\.test\.ts :: wobbles`: new failure/);
+
+  const badRef = fw(['gate', join(w.dir, 'junit.xml'), '--repo-dir', w.dir, '--quarantine-ref', 'no-such-branch']);
+  assert.equal(badRef.status, 1);
+  assert.match(badRef.stderr, /--quarantine-ref no-such-branch is not a commit/);
+});
+
+test('gate fails when the report holds no test results', () => {
+  const w = workspace('gate-empty');
+  writeFileSync(join(w.dir, 'junit.xml'), '<?xml version="1.0"?><testsuites></testsuites>');
+  const r = fw(['gate', join(w.dir, 'junit.xml'), '--repo-dir', w.dir]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no test results found/);
 });

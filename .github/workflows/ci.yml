@@ -22,7 +22,8 @@ jobs:
       - run: npm test
       - run: npm run check:demo
 
-  # The demo suite fails most runs on purpose. Its results feed the detector, so it never blocks.
+  # The demo suite fails most runs on purpose and its planted flakes are never quarantined. Its results
+  # feed the detector, so the job never blocks the workflow.
   # The artifact name carries the attempt number, which keeps a re-run from colliding with the
   # attempt before it. Leave the job without a `name:` so its API name matches the artifact.
   demo:
@@ -35,12 +36,22 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The gate decides this job's result, so a failure here only feeds it.
       - run: npx vitest run --sequence.shuffle --reporter=default --reporter=junit --reporter=./scripts/run-order-reporter.ts --outputFile.junit=reports/junit.xml
+        continue-on-error: true
         env:
           RUN_ORDER_FILE: reports/order.json
-      # The shuffled run above may fail, so the gate needs always() to run after it.
-      - run: node src/cli.ts gate reports/junit.xml --note-file "$GITHUB_STEP_SUMMARY"
-        if: always()
+      # On a pull request the quarantine comes from the base branch, so the pull request cannot quarantine
+      # its own failures.
+      - run: |
+          if [ "$EVENT" = pull_request ]; then
+            git fetch --no-tags --depth=1 origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+            set -- --quarantine-ref "origin/$BASE"
+          fi
+          node src/cli.ts gate reports/junit.xml --note-file "$GITHUB_STEP_SUMMARY" "$@"
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
