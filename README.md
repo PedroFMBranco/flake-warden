@@ -56,7 +56,7 @@ The level and the kill switch live in `.flaky/config.yml` in the target reposito
 - `npm run census` runs the suite 50 times in shuffled order and writes `out/history.jsonl`, one line per test per run, with its position in the file and its start time.
 - `npm run check:detector` checks that the detector flags exactly the planted tests.
 - `npm run check:miner` checks the pattern miner against the expected signal for each planted test, and measures its false-signal rate on stable tests.
-- `npm run smoke:investigate` runs the investigator on the missing-await test with a scripted agent instead of the model, so the workspace, the repro runs, verification and the dry-run pull request run for real at no cost.
+- `npm run smoke:investigate` runs the investigator on every planted test with a scripted agent that replays the fix an earlier eval accepted, instead of the model, so the workspace, the repro runs, verification, the confirm step and the dry-run pull request run for real at no cost.
 - `npm run eval` runs the miner and the investigator on every planted test and writes [eval/results](eval/results/README.md). It calls Claude Code headless and costs money; each attempt is capped at $1.50.
 
 ## Status
