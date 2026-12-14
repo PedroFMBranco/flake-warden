@@ -162,3 +162,17 @@ test('too few failures to compare gives no pattern without testing anything', ()
 test('holm adjusts each p-value by its rank and keeps the adjusted values monotone', () => {
   assert.deepEqual(holm([0.01, 0.04, 0.03, 0.005]), [0.03, 0.06, 0.06, 0.02]);
 });
+
+test('when clock-dependent failures also run longer, the clock signal ranks above the duration it causes', () => {
+  const report = mine(
+    history({
+      runs: 60,
+      others: 2,
+      seed: 14,
+      fails: (run) => run.startMs % 50 >= 40 && run.random() < 0.8,
+      durationMs: (failed, r) => (failed ? 16 + r() * 4 : 4 + r() * 10),
+    }),
+    TARGET,
+  );
+  assert.deepEqual(kinds(report.signals), ['wall-clock', 'duration-near-timeout']);
+});

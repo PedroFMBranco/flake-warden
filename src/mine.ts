@@ -133,9 +133,12 @@ export function mine(records: MineRecord[], testId: string): PatternReport {
   const best = new Map<SignalKind, Tested>();
   for (const t of tested.toSorted(byStrength)) if (!best.has(t.hypothesis.kind)) best.set(t.hypothesis.kind, t);
   const strongest = [...best.values()].map((t) => describe(t, runs, failedMask));
-  const signals = strongest.filter(
-    (s) => s.pValue < PREREGISTERED.alpha && (s.kind !== 'duration-near-timeout' || s.evidence.separates),
-  );
+  // Order and start time are fixed before the test body runs, but duration is measured after it, and
+  // failing can itself make a test slower. So a reported order or clock signal ranks above duration.
+  // Added after seeing the census histories, so it was checked on fresh seeds.
+  const signals = strongest
+    .filter((s) => s.pValue < PREREGISTERED.alpha && (s.kind !== 'duration-near-timeout' || s.evidence.separates))
+    .sort((a, b) => Number(a.kind === 'duration-near-timeout') - Number(b.kind === 'duration-near-timeout'));
   const verdict = signals.length ? 'pattern' : 'no-pattern';
   return {
     ...base,

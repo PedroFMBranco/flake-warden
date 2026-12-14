@@ -31,6 +31,7 @@ const pText = (p: number | undefined) => (p === undefined ? '-' : p < 0.001 ? p.
 console.log(`${values.history}: ${detection.runs} runs; signal reported at Holm-adjusted p < ${PREREGISTERED.alpha}\n`);
 console.log(`${'cause'.padEnd(18)} ${'fails'.padStart(6)}  ${'expected'.padEnd(22)} ${'found'.padEnd(22)} ${'p'.padStart(7)}  result`);
 const plantedRates: number[] = [];
+const extraSignals: string[] = [];
 for (const t of manifest.planted) {
   const id = testIdOf(t.file, t.name);
   const report = mine(records, id);
@@ -38,6 +39,7 @@ for (const t of manifest.planted) {
   const expected = t.expectedPath === 'pattern' ? t.signal! : 'no-pattern';
   const ok = found(report) === expected;
   if (!ok) problems.push(`${t.cause}: expected ${expected}, found ${found(report)}`);
+  for (const s of report.signals) if (s.kind !== expected) extraSignals.push(`${t.cause} got ${s.kind}`);
   console.log(
     `${t.cause.padEnd(18)} ${`${report.failures}/${report.runs}`.padStart(6)}  ${expected.padEnd(22)} ${found(report).padEnd(22)} ${pText(topP(report)).padStart(7)}  ${ok ? 'ok' : 'MISS'}`,
   );
@@ -47,10 +49,12 @@ for (const t of manifest.planted) {
   }
 }
 
+console.log(`\nreported signals on planted tests other than the expected one: ${extraSignals.length ? extraSignals.join(', ') : 'none'}`);
+
 const planted = new Set(manifest.planted.map((t) => testIdOf(t.file, t.name)));
 const stable = detection.stable.filter((id) => !planted.has(id));
 const stableFalse = stable.filter((id) => mine(records, id).verdict === 'pattern');
-console.log(`\nstable tests mined as if flagged: ${stableFalse.length} of ${stable.length} got a signal (they never failed, so nothing can be compared)`);
+console.log(`stable tests mined as if flagged: ${stableFalse.length} of ${stable.length} got a signal (they never failed, so nothing can be compared)`);
 if (stableFalse.length) problems.push(`stable tests with a signal: ${stableFalse.join(', ')}`);
 
 // The null check: real order, durations and start times of each stable test, with failure labels
