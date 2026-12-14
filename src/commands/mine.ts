@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { UsageError } from '../cli-error.ts';
 import { detect } from '../detect.ts';
-import { mine, PREREGISTERED, type PatternReport } from '../mine.ts';
+import { firstWithoutRunOrder, mine, PREREGISTERED, type PatternReport } from '../mine.ts';
 import { readHistory, runsFromHistory } from '../sources/census.ts';
 
 export const summary = 'compare failed and passed runs of flaky tests and report a pattern';
@@ -26,7 +26,7 @@ export async function run(args: string[]): Promise<void> {
   if (!values.history) throw new UsageError();
 
   const records = readHistory(readFileSync(values.history, 'utf8'));
-  const missing = records.find((r) => typeof r.positionInFile !== 'number' || typeof r.startedAt !== 'string' || r.previousTestId === undefined);
+  const missing = firstWithoutRunOrder(records);
   if (missing) throw new Error(`${values.history} has no run-order data for ${missing.testId}; the miner needs positionInFile, previousTestId and startedAt`);
 
   const ids = values.test ? [values.test] : detect(runsFromHistory(records)).flaky.map((f) => f.testId);

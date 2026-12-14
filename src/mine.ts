@@ -103,6 +103,11 @@ interface Tested {
   z: number;
 }
 
+/** The first record the miner cannot use because it lacks run order; undefined when every record has it. */
+export function firstWithoutRunOrder(records: readonly MineRecord[]): MineRecord | undefined {
+  return records.find((r) => typeof r.positionInFile !== 'number' || typeof r.startedAt !== 'string' || r.previousTestId === undefined);
+}
+
 export function mine(records: MineRecord[], testId: string): PatternReport {
   const runs: RunOfTest[] = records
     .filter((r) => r.testId === testId && r.outcome !== 'skipped')

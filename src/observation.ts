@@ -40,3 +40,8 @@ export function testIdOf(file: string, name: string): string {
 export function fileOf(testId: string): string {
   return testId.split(SEPARATOR, 1)[0];
 }
+
+export function splitTestId(testId: string): { file: string; name: string } {
+  const at = testId.indexOf(SEPARATOR);
+  return at < 0 ? { file: '', name: testId } : { file: testId.slice(0, at), name: testId.slice(at + SEPARATOR.length) };
+}

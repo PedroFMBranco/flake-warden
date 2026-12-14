@@ -25,3 +25,18 @@ export function historyByTest(runs: readonly Run[]): Map<string, TestHistory> {
   }
   return byTest;
 }
+
+export type RunOutcome = 'passed' | 'failed';
+
+/** Each test's non-skipped results, oldest run first; re-run attempts of one run follow their first attempt. */
+export function outcomesByTest(runs: readonly Run[]): Record<string, RunOutcome[]> {
+  const ordered = runs.toSorted((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : a.attempt - b.attempt));
+  const byTest: Record<string, RunOutcome[]> = {};
+  for (const run of ordered) {
+    for (const test of run.tests) {
+      if (test.outcome === 'skipped') continue;
+      (byTest[test.testId] ??= []).push(test.outcome);
+    }
+  }
+  return byTest;
+}

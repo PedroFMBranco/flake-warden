@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import type { BrokenTest, Detection, FlakyTest } from './detect.ts';
-import type { Failure } from './observation.ts';
+import { splitTestId, type Failure } from './observation.ts';
 import { hours, percent } from './format.ts';
 import type { TestHistory } from './history.ts';
 import type { QuarantineEntry } from './quarantine.ts';
@@ -41,11 +41,6 @@ export function parseMarker(body: string): { key: string; kind: IssueKind } | un
 
 function marker(testId: string, kind: IssueKind): string {
   return `<!-- flake-warden:test=${testKey(testId)} kind=${kind} -->`;
-}
-
-function splitTestId(testId: string): { file: string; name: string } {
-  const at = testId.indexOf(' :: ');
-  return at < 0 ? { file: '', name: testId } : { file: testId.slice(0, at), name: testId.slice(at + 4) };
 }
 
 // Failure text is test output: a fence longer than any backtick run in it keeps it from closing early.
