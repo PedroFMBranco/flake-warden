@@ -50,7 +50,8 @@ export interface ScanClient {
 }
 
 const RESERVE = 100;
-// GitHub answers heavy job lists with an occasional 502. Retries stay serial, as GitHub asks of API clients.
+// GitHub answers heavy job lists with an occasional 502 or a dropped connection. Retries stay serial, as GitHub
+// asks of API clients.
 const RETRY_AFTER_MS = [1000, 3000];
 const TRANSIENT = new Set([502, 503, 504]);
 
@@ -96,7 +97,14 @@ export function scanClient(options: ClientOptions): ScanClient {
         throw new RequestsStopped(stop);
       }
       usage.apiCalls++;
-      response = await doFetch(`${options.base}${path}`, { headers, redirect });
+      try {
+        response = await doFetch(`${options.base}${path}`, { headers, redirect });
+      } catch (error) {
+        // A dropped connection gets the same retries as a 502.
+        if (attempt >= RETRY_AFTER_MS.length) throw error;
+        await wait(RETRY_AFTER_MS[attempt]);
+        continue;
+      }
       if (!TRANSIENT.has(response.status) || attempt >= RETRY_AFTER_MS.length) break;
       await response.body?.cancel();
       await wait(RETRY_AFTER_MS[attempt]);

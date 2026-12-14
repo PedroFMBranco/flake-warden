@@ -350,3 +350,15 @@ test('a run that only waited for approval does not use up --max-reruns', async (
   assert.deepEqual([r.totals.runsRerunExamined, r.totals.approvalWaits, r.totals.flips], [2, 1, 1]);
   assert.ok(!input.notes.some((n) => n.startsWith('--max-reruns')));
 });
+
+test('a dropped connection is retried like a 502', async () => {
+  let calls = 0;
+  const routes: Record<string, Route> = { [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 1)] }) };
+  const inner = fakeFetch(routes).fn;
+  const flaky = (async (url: string, init?: RequestInit) => {
+    if (url === LIST(TODAY) && ++calls === 1) throw new TypeError('terminated');
+    return inner(url, init);
+  }) as typeof fetch;
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: flaky, wait: async () => {} }), options());
+  assert.deepEqual([input.runs.length, input.notes], [1, []]);
+});
