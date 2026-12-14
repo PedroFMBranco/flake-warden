@@ -42,8 +42,6 @@ export interface HtmlReportInput {
   evalRows?: readonly EvalRow[];
 }
 
-const NO_RERUN_DATA = 'no re-run data';
-
 /** The strip shows at most this many runs, the newest. */
 export const STRIP_RUNS = 60;
 
@@ -102,7 +100,8 @@ interface ReportView {
   repo: string;
   window: string;
   counts: { flaky: number; broken: number; watching: number; stable: number };
-  lost: string;
+  /** Null when the window has no re-run data. */
+  lost: { hours: string; attempts: string } | null;
   flaky: FlakyRow[];
   /** False when no investigation result exists at all, so the column is left out instead of saying none in every row. */
   investigated: boolean;
@@ -127,7 +126,7 @@ function reportView(input: HtmlReportInput): ReportView {
     repo: input.repo,
     window: `${d.runs} runs${d.from && d.to ? `, ${span(d.from, d.to)}` : ''}`,
     counts: { flaky: d.flaky.length, broken: d.broken.length, watching: d.watching.length, stable: d.stable.length },
-    lost: hasReruns ? `${hours(lostMs)} lost to re-runs over ${d.rerunAttempts} re-run attempt(s)` : NO_RERUN_DATA,
+    lost: hasReruns ? { hours: hours(lostMs), attempts: `over ${d.rerunAttempts} re-run attempt(s)` } : null,
     flaky: d.flaky.toSorted(byCost).map((f) => ({
       testId: f.testId,
       ...splitTestId(f.testId),
@@ -152,7 +151,7 @@ function reportView(input: HtmlReportInput): ReportView {
       lastFailure: b.lastFailure ?? null,
     })),
     eval: input.evalRows?.length ? evalView(input.evalRows) : null,
-    generatedAt: input.generatedAt,
+    generatedAt: input.generatedAt.replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d).*$/, '$1 $2 UTC'),
     commit: input.commit ?? null,
   };
 }
@@ -247,7 +246,7 @@ function safeHref(url: string): string | null {
 // A census spans minutes, so one day shows its times; CI windows of weeks show dates.
 function span(from: string, to: string): string {
   const [fromDay, toDay] = [from.slice(0, 10), to.slice(0, 10)];
-  return fromDay === toDay ? `${fromDay} ${from.slice(11, 16)} to ${to.slice(11, 16)} UTC` : `${fromDay} to ${toDay}`;
+  return fromDay === toDay ? `${fromDay} ${from.slice(11, 19)} to ${to.slice(11, 19)} UTC` : `${fromDay} to ${toDay}`;
 }
 
 const ms = (x: number) => (x >= 60_000 ? `${Number((x / 60_000).toFixed(1))} min` : x >= 1_000 ? `${Number((x / 1_000).toFixed(1))} s` : `${Number(x.toFixed(1))} ms`);
@@ -306,7 +305,9 @@ ${STYLE}
     <div><dt>broken</dt><dd>${v.counts.broken}</dd></div>
     <div><dt>watching</dt><dd>${v.counts.watching}</dd></div>
     <div><dt>stable</dt><dd>${v.counts.stable}</dd></div>
-    <div class="lost"><dt>hours lost</dt><dd${v.counts.flaky === 0 || v.lost === NO_RERUN_DATA ? html` class="quiet"` : null}>${v.lost}</dd></div>
+    <div class="lost"><dt>hours lost to re-runs</dt>${
+      v.lost ? html`<dd>${v.lost.hours} <span class="muted">${v.lost.attempts}</span></dd>` : html`<dd class="quiet">no re-run data</dd>`
+    }</div>
   </dl>
 </header>
 ${flakySection(v.flaky, v.investigated)}
@@ -367,14 +368,14 @@ function strip(s: NonNullable<FlakyRow['strip']>): Html {
 function signalCell(s: SignalView): Html {
   if (s.state === 'not-mined') return html`<span class="muted">not mined</span>`;
   if (s.state === 'none') return html`<span class="muted">No pattern: work from the failure</span>`;
-  return html`<span class="tag">${s.label}</span> ${s.text} <span class="muted num">corrected p = ${s.p}</span>`;
+  return html`<span class="tag">${s.label}</span> <span class="muted num">corrected p = ${s.p}</span><span class="said">${s.text}</span>`;
 }
 
 function investigationCell(i: InvestigationView): Html {
   if (i.state === 'none') return html`<span class="muted">none yet</span>`;
   const links = i.links.length ? html`<span class="links">${i.links.map((l, n) => html`${n ? ' · ' : ''}${link(l)}`)}</span>` : null;
   if (i.state === 'fix') return html`<span class="tag">${i.text}</span> <span class="muted num">${i.cost}</span>${links}`;
-  return html`<span class="tag">Handed off</span> <span class="reason">${i.reason}</span> <span class="muted num">${i.cost}</span>${links}`;
+  return html`<span class="tag">Handed off</span> <span class="muted num">${i.cost}</span><span class="reason">${i.reason}</span>${links}`;
 }
 
 function failureBlock(f: Failure | null): Html {
@@ -402,6 +403,7 @@ function evalSection(e: EvalView): Html {
   const yes = (b: boolean) => (b ? 'yes' : 'no');
   return html`<section id="eval">
   <h2>Eval on planted causes</h2>
+  <p class="muted">From a separate eval run, which scores the miner and the agent against an answer key.</p>
   <div class="table-wrap"><table class="num">
     <thead><tr><th>Cause</th><th>Miner expected</th><th>Miner found</th><th>Miner right</th><th>Outcome</th><th>Acceptable</th><th>Cost</th></tr></thead>
     <tbody>${e.rows.map(
@@ -434,6 +436,7 @@ code { font-size: 0.9em; }
 h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 header > .muted { margin: 2px 0 0; }
 h2 { margin: 40px 0 10px; font-size: 17px; font-weight: 600; }
+h2 + p.muted { margin: -6px 0 10px; font-size: 14px; }
 h2 .muted { font-weight: 400; margin-left: 4px; }
 h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 2fr); margin: 22px 0 0; border: 1px solid var(--line); border-radius: 6px; }
@@ -441,8 +444,8 @@ h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted);
 .stats > div:first-child { border-left: 0; }
 .stats dt { color: var(--muted); font-size: 13px; }
 .stats dd { margin: 0; font-size: 26px; font-weight: 600; line-height: 1.25; }
-.stats .lost dd { font-size: 17px; font-weight: 500; padding-top: 5px; }
-.stats .quiet { color: var(--muted); }
+.stats .lost dd .muted { font-size: 14px; font-weight: 400; }
+.stats .quiet { color: var(--muted); font-size: 17px; font-weight: 500; padding-top: 5px; }
 .grid { display: grid; grid-template-columns: minmax(0, 2.2fr) 6.5rem 12rem minmax(0, 2.6fr); gap: 20px; align-items: start; }
 .investigated .grid { grid-template-columns: minmax(0, 2.2fr) 6.5rem 12rem minmax(0, 2.3fr) minmax(0, 1.5fr); }
 .head { padding: 0 10px 8px 30px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
@@ -462,7 +465,8 @@ h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted);
 .strip .f { fill: var(--fail); }
 .strip .p { fill: var(--pass); }
 .signal, .inv { font-size: 14px; overflow-wrap: anywhere; }
-.tag { font-weight: 500; }
+.tag { font-weight: 600; }
+.said { display: block; }
 .reason { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .links { display: block; font-size: 13px; }
 .detail { padding: 2px 10px 18px 30px; border-bottom: 1px solid var(--line); background: var(--soft); }
@@ -483,11 +487,11 @@ footer b { color: var(--fg); font-weight: 500; }
 @media (max-width: 760px) {
   main { padding: 22px 16px 36px; }
   h1 { font-size: 22px; }
-  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stats > div { border-left: 0; border-top: 1px solid var(--line); }
-  .stats > div:nth-child(2n) { border-left: 1px solid var(--line); }
-  .stats > div:nth-child(-n+2) { border-top: 0; }
-  .stats .lost { grid-column: 1 / -1; border-left: 0 !important; }
+  .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .stats > div { padding: 10px 12px; }
+  .stats dd { font-size: 22px; }
+  .stats .lost { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+  .stats .quiet { padding-top: 0; font-size: 15px; }
   .head { display: none; }
   .grid, .investigated .grid { grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; }
   .row > summary { padding: 12px 6px 12px 26px; }

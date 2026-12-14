@@ -53,7 +53,7 @@ test('each test appears once in its section, flaky ordered by failures when ther
   assert.deepEqual(testsIn(page, 'broken'), [red]);
   assert.equal(page.split(`data-test="${red}"`).length - 1, 1);
   assert.match(page, /<dt>flaky<\/dt><dd>2<\/dd>.*<dt>broken<\/dt><dd>1<\/dd>.*<dt>watching<\/dt><dd>1<\/dd>.*<dt>stable<\/dt><dd>2<\/dd>/s);
-  assert.match(page, /<dt>hours lost<\/dt><dd[^>]*>no re-run data<\/dd>/);
+  assert.match(page, /<dt>hours lost to re-runs<\/dt><dd class="quiet">no re-run data<\/dd>/);
   assert.match(section(page, 'flaky'), /40%<\/b> <span class="muted">12 of 30/);
 });
 
@@ -68,7 +68,7 @@ test('with re-run data the most expensive flaky test comes first and hours lost 
     }),
   });
   assert.deepEqual(testsIn(page, 'flaky'), [costly, cheap]);
-  assert.match(page, /1\.7 h lost to re-runs over 3 re-run attempt\(s\)/);
+  assert.match(page, /<dt>hours lost to re-runs<\/dt><dd>1\.7 h <span class="muted">over 3 re-run attempt\(s\)/);
   assert.match(section(page, 'flaky'), /1\.5 h lost/);
   assert.doesNotMatch(page, /no re-run data/);
 });
@@ -136,7 +136,7 @@ test('an investigation shows a verified fix with its files, or a handoff with it
   });
   const row = (id: string) => page.slice(page.indexOf(`data-test="${id}"`), page.indexOf('</details>', page.indexOf(`data-test="${id}"`)));
   assert.match(row(fixed), /Verified fix in product code<\/span> <span class="muted num">\$0\.31<\/span>.*href="investigations\/k1\/change\.patch">patch<\/a>.*href="investigations\/k1\/pull-request\.md">PR body<\/a>/s);
-  assert.match(row(handed), /Handed off<\/span> <span class="reason">the race is in product code<\/span> <span class="muted num">cost unknown/);
+  assert.match(row(handed), /Handed off<\/span> <span class="muted num">cost unknown<\/span><span class="reason">the race is in product code<\/span>/);
   assert.doesNotMatch(row(handed), /change\.patch/, 'an unverified patch is not offered as a fix');
   assert.match(row(plain), /none yet/);
 
