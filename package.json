@@ -13,6 +13,7 @@
     "census": "node scripts/census.ts",
     "detect": "node src/cli.ts detect",
     "check:detector": "node scripts/check-detector.ts",
+    "check:miner": "node scripts/check-miner.ts",
     "check:demo": "node scripts/check-demo-words.ts",
     "typecheck": "tsc --noEmit",
     "fw": "node src/cli.ts"

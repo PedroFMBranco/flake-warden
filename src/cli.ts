@@ -12,6 +12,7 @@ const commands: Record<string, () => Promise<Command>> = {
   report: () => import('./commands/report.ts'),
   gate: () => import('./commands/gate.ts'),
   quarantine: () => import('./commands/quarantine.ts'),
+  mine: () => import('./commands/mine.ts'),
   investigate: () => import('./commands/investigate.ts'),
 };
 
