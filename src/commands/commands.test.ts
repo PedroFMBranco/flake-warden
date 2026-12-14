@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import type { HistoryRecord } from '../sources/census.ts';
+
+const cli = join(import.meta.dirname, '..', 'cli.ts');
+const root = mkdtempSync(join(tmpdir(), 'fw-cmd-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+// 40 tests over 30 runs: one fails every third run, one fails every run, the rest always pass. 5% of 40 is 2.
+function history(): string {
+  const records: HistoryRecord[] = [];
+  for (let run = 1; run <= 30; run++) {
+    for (let t = 0; t < 40; t++) {
+      const testId = t === 0 ? 'a.test.ts :: wobbles' : t === 1 ? 'a.test.ts :: always red' : `a.test.ts :: steady ${t}`;
+      const failed = (t === 0 && run % 3 === 0) || t === 1;
+      records.push({
+        runIndex: run,
+        seed: run,
+        testId,
+        outcome: failed ? 'failed' : 'passed',
+        durationMs: 5,
+        positionInFile: t,
+        previousTestId: null,
+        startedAt: new Date(Date.UTC(2026, 0, 1, 0, run)).toISOString(),
+        ...(failed ? { failure: { message: 'nope', stack: [] } } : {}),
+      });
+    }
+  }
+  return records.map((r) => JSON.stringify(r)).join('\n') + '\n';
+}
+
+function workspace(name: string, config?: string, quarantine?: string): { dir: string; out: string; historyFile: string } {
+  const dir = join(root, name);
+  mkdirSync(join(dir, '.flaky'), { recursive: true });
+  if (config !== undefined) writeFileSync(join(dir, '.flaky', 'config.yml'), config);
+  if (quarantine !== undefined) writeFileSync(join(dir, '.flaky', 'quarantine.yml'), quarantine);
+  const historyFile = join(dir, 'history.jsonl');
+  writeFileSync(historyFile, history());
+  return { dir, out: join(dir, 'out'), historyFile };
+}
+
+function fw(args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const env = { ...process.env };
+  delete env.GITHUB_TOKEN;
+  return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env });
+}
+
+test('report with the kill switch off writes nothing and says so', () => {
+  const w = workspace('report-off', 'enabled: false\n');
+  const r = fw(['report', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /switched off .* report wrote nothing/);
+  assert.equal(existsSync(w.out), false);
+});
+
+test('report opens one issue per flaky and broken test, and a second report adds none', () => {
+  const w = workspace('report-twice');
+  const first = fw(['report', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out]);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /no GITHUB_TOKEN, so this is a dry run/);
+  assert.match(first.stdout, /2 created, 0 updated, 0 unchanged/);
+  const second = fw(['report', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--previous', join(w.out, 'detection.json')]);
+  assert.match(second.stdout, /0 created, 0 updated, 2 unchanged/);
+  assert.deepEqual(readdirSync(join(w.out, 'github')).sort(), ['actions.jsonl', 'issue-1.md', 'issue-2.md']);
+  assert.match(readFileSync(join(w.out, 'summary.md'), 'utf8'), /## No longer flaky\n\nNone since the previous report\./);
+});
+
+test('quarantine refuses below level quarantine, and does nothing when switched off', () => {
+  const low = workspace('q-observe');
+  const refused = fw(['quarantine', '--history', low.historyFile, '--repo-dir', low.dir, '--out', low.out]);
+  assert.equal(refused.status, 0, refused.stderr);
+  assert.match(refused.stdout, /needs level quarantine or higher, but .flaky\/config.yml sets level observe/);
+  assert.equal(existsSync(low.out), false);
+
+  const off = workspace('q-off', 'level: quarantine\nenabled: false\n');
+  assert.match(fw(['quarantine', '--history', off.historyFile, '--repo-dir', off.dir, '--out', off.out]).stdout, /switched off/);
+  assert.equal(existsSync(off.out), false);
+});
+
+test('quarantine proposes the flaky test, never the broken one, as a pull request', () => {
+  const w = workspace('q-on', 'level: quarantine\n');
+  const r = fw(['quarantine', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--dry-run']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /opened pull request #1/);
+  const pr = readFileSync(join(w.out, 'github', 'pr-1.md'), 'utf8');
+  assert.match(pr, /- test: "a\.test\.ts :: wobbles"/);
+  assert.doesNotMatch(pr, /- test: "a\.test\.ts :: always red"/);
+  assert.match(fw(['quarantine', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--dry-run']).stdout, /already open pull request #1/);
+});
+
+const junit = `<?xml version="1.0"?><testsuites><testsuite name="a.test.ts">
+<testcase classname="a.test.ts" name="wobbles" time="0.01"><failure message="nope">x</failure></testcase>
+<testcase classname="a.test.ts" name="steady 2" time="0.01"></testcase>
+</testsuite></testsuites>`;
+
+test('gate exits 1 for a failure outside the quarantine and 0 once that test is quarantined', () => {
+  const quarantined = '- test: "a.test.ts :: wobbles"\n  reason: r\n  added: 2026-01-01\n';
+  const plain = workspace('gate-plain', 'level: quarantine\n');
+  writeFileSync(join(plain.dir, 'junit.xml'), junit);
+  const blocked = fw(['gate', join(plain.dir, 'junit.xml'), '--repo-dir', plain.dir, '--note-file', join(plain.dir, 'note.md')]);
+  assert.equal(blocked.status, 1);
+  assert.match(readFileSync(join(plain.dir, 'note.md'), 'utf8'), /`a\.test\.ts :: wobbles`: new failure: look at this one/);
+
+  const q = workspace('gate-q', 'level: quarantine\n', quarantined);
+  writeFileSync(join(q.dir, 'junit.xml'), junit);
+  const passed = fw(['gate', join(q.dir, 'junit.xml'), '--repo-dir', q.dir]);
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.match(passed.stdout, /quarantined: reported, does not block/);
+
+  const off = workspace('gate-off', 'level: quarantine\nenabled: false\n', quarantined);
+  writeFileSync(join(off.dir, 'junit.xml'), junit);
+  const offRun = fw(['gate', join(off.dir, 'junit.xml'), '--repo-dir', off.dir]);
+  assert.equal(offRun.status, 1, 'switched off gives back plain CI: every failure blocks');
+  assert.match(offRun.stdout, /quarantine is not applied because flake-warden is switched off/);
+});

@@ -38,6 +38,9 @@ jobs:
       - run: npx vitest run --sequence.shuffle --reporter=default --reporter=junit --reporter=./scripts/run-order-reporter.ts --outputFile.junit=reports/junit.xml
         env:
           RUN_ORDER_FILE: reports/order.json
+      # The shuffled run above may fail, so the gate needs always() to run after it.
+      - run: node src/cli.ts gate reports/junit.xml --note-file "$GITHUB_STEP_SUMMARY"
+        if: always()
       - uses: actions/upload-artifact@v4
         if: always()
         with:
