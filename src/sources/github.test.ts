@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DEFAULT_OPTIONS, detect } from '../detect.ts';
-import { runsFromGitHub, unzip, type GitHubApi } from './github.ts';
+import { readRepoFile, runsFromGitHub, unzip, type GitHubApi } from './github.ts';
 
 function junit(cases: Record<string, 'passed' | 'failed'>): string {
   const body = Object.entries(cases)
@@ -83,6 +83,10 @@ function fakeApi(): GitHubApi & { calls: string[] } {
       if (!(path in routes)) throw new Error(`unexpected request ${path}`);
       return routes[path] as T;
     },
+    async maybeJson<T>(path: string) {
+      calls.push(path);
+      return (routes[path] as T) ?? null;
+    },
     async files(path) {
       calls.push(path);
       if (!(path in archives)) throw new Error(`unexpected download ${path}`);
@@ -152,10 +156,24 @@ test("a fork's pull request from its own main cannot make a test broken on the d
   ]);
   const api: GitHubApi = {
     json: async <T,>(path: string) => routes[path] as T,
+    maybeJson: async <T,>(path: string) => (routes[path] as T) ?? null,
     files: async (path) => new Map([['junit.xml', junit({ 'saves an order': path.includes('/artifacts/22') ? 'failed' : 'passed' })]]),
   };
   const runs = await runsFromGitHub(api, { repo: 'o/r', since: new Date('2026-01-01T00:00:00Z') });
   assert.deepEqual(runs.map((r) => r.branch), ['main', 'main', 'pr:main', 'pr:main']);
   const d = detect(runs, { ...DEFAULT_OPTIONS, branch: 'main' });
   assert.deepEqual([d.broken, d.watching], [[], ['demo/test/a.test.ts :: saves an order']]);
+});
+
+test('readRepoFile decodes a file from the contents API and reads a missing one as null', async () => {
+  const content = Buffer.from('level: quarantine\n').toString('base64');
+  const api: GitHubApi = {
+    json: async () => {
+      throw new Error('not used');
+    },
+    maybeJson: async <T,>(path: string) => (path === '/repos/o/r/contents/.flaky/config.yml?ref=main' ? ({ content, encoding: 'base64', sha: 's' } as T) : null),
+    files: async () => new Map(),
+  };
+  assert.equal(await readRepoFile(api, 'o/r', '.flaky/config.yml', 'main'), 'level: quarantine\n');
+  assert.equal(await readRepoFile(api, 'o/r', '.flaky/quarantine.yml', 'main'), null);
 });

@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { localFile, mayWrite, readConfig } from '../config.ts';
+import { localFile, mayWrite } from '../config.ts';
 import { historyByTest } from '../history.ts';
 import { PROPOSE_DEFAULTS, proposeQuarantine, parseQuarantine, QUARANTINE_PATH, type QuarantineEntry } from '../quarantine.ts';
 import { testKey } from '../report.ts';
 import { openIssuesByKey } from '../sync.ts';
-import { historyOptions, historyUsage, loadDetection } from './input.ts';
+import { historyOptions, historyUsage, loadConfig, loadDetection } from './input.ts';
 import { chooseWriter, writerOptions, writerUsage } from './writer.ts';
 
 export const summary = 'propose quarantine additions and removals as a pull request';
@@ -14,7 +14,8 @@ export const usage = `usage:
   flake-warden quarantine --history out/history.jsonl [--dry-run]
   GITHUB_TOKEN=... flake-warden quarantine --github owner/repo --live
 
-Needs level quarantine or higher in .flaky/config.yml. A dry run unless --live is given. Never writes to the default branch.
+Needs level quarantine or higher in .flaky/config.yml, read from the --github repository's default branch,
+or from --repo-dir with --history. A dry run unless --live is given. Never writes to the default branch.
 
 options:
   --live                       open a real pull request (needs GITHUB_TOKEN)
@@ -46,7 +47,7 @@ export async function run(args: string[]): Promise<void> {
       'min-runs-to-release': { type: 'string', default: String(PROPOSE_DEFAULTS.minRunsToRelease) },
     },
   });
-  const decision = mayWrite(readConfig(values['repo-dir']), 'quarantine', 'quarantine');
+  const decision = mayWrite(await loadConfig(values), 'quarantine', 'quarantine');
   if (!decision.write) {
     console.log(decision.reason);
     return;

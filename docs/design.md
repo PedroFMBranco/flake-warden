@@ -73,7 +73,7 @@ level: observe        # observe | quarantine | investigate
 enabled: true
 ```
 
-A missing file means `observe`, enabled. An unknown level or an unknown key is an error, so a misspelled kill switch cannot leave the tool on. With `enabled: false`, `report` and `quarantine` write nothing and say so, and `gate` applies no quarantine, so every failure blocks. A command that needs a higher level than the file sets refuses and writes nothing.
+With `--github`, `report` and `quarantine` read this file from the target repository's default branch through the contents API, so the setting that a human merged decides, whatever the local checkout holds. With `--history` they read it from `--repo-dir`. `quarantine` still reads `.flaky/quarantine.yml` from `--repo-dir`. A missing file means `observe`, enabled. An unknown level or an unknown key is an error, so a misspelled kill switch cannot leave the tool on. With `enabled: false`, `report` and `quarantine` write nothing and say so, and `gate` applies no quarantine, so every failure blocks. A command that needs a higher level than the file sets refuses and writes nothing.
 
 ## Issues and the weekly summary
 

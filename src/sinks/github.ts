@@ -3,7 +3,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { githubHeaders } from '../sources/github.ts';
+import { apiBase, encodePath, githubHeaders } from '../sources/github.ts';
 
 export interface Issue {
   number: number;
@@ -61,12 +61,8 @@ interface RestIssue {
 
 const PAGE = 100;
 
-function encodePath(path: string): string {
-  return path.split('/').map(encodeURIComponent).join('/');
-}
-
 export function githubWriter(token: string, repo: string, options: { base?: string; fetch?: typeof fetch } = {}): GitHubWriter {
-  const base = options.base ?? 'https://api.github.com';
+  const base = options.base ?? apiBase();
   const doFetch = options.fetch ?? fetch;
   const headers = { ...githubHeaders(token), 'content-type': 'application/json' };
   const owner = repo.split('/')[0];

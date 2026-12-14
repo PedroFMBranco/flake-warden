@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { mayWrite, readConfig } from '../config.ts';
+import { mayWrite } from '../config.ts';
 import type { Detection } from '../detect.ts';
 import { historyByTest } from '../history.ts';
 import { issueDrafts, weeklySummary } from '../report.ts';
 import { syncIssues } from '../sync.ts';
-import { historyOptions, historyUsage, loadDetection } from './input.ts';
+import { historyOptions, historyUsage, loadConfig, loadDetection } from './input.ts';
 import { chooseWriter, writerOptions, writerUsage } from './writer.ts';
 
 export const summary = 'open or update one issue per flaky or broken test, and write the summary';
@@ -16,6 +16,7 @@ export const usage = `usage:
   GITHUB_TOKEN=... flake-warden report --github owner/repo [--days 14]
 
 Writes <out>/summary.md, and <out>/detection.json for the next report's --previous.
+With --github, .flaky/config.yml is read from that repository's default branch; with --history, from --repo-dir.
 
 options:
   --previous FILE       detection.json from an earlier report, for newly and no-longer flaky tests
@@ -24,7 +25,7 @@ ${historyUsage}`;
 
 export async function run(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { ...historyOptions, ...writerOptions, previous: { type: 'string' } } });
-  const decision = mayWrite(readConfig(values['repo-dir']), 'report', 'observe');
+  const decision = mayWrite(await loadConfig(values), 'report', 'observe');
   if (!decision.write) {
     console.log(decision.reason);
     return;

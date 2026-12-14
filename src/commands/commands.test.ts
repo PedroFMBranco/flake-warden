@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -170,4 +172,54 @@ test('gate fails when the report holds no test results', () => {
   const r = fw(['gate', join(w.dir, 'junit.xml'), '--repo-dir', w.dir]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /no test results found/);
+});
+
+// A stand-in for api.github.com that serves the repository and its .flaky/config.yml, and answers 404 to everything else.
+async function fakeGitHub(config: string | null): Promise<{ url: string; paths: string[]; close(): void }> {
+  const paths: string[] = [];
+  const server = createServer((req, res) => {
+    paths.push(req.url ?? '');
+    const body =
+      req.url === '/repos/o/r' ? { default_branch: 'main' }
+      : req.url === '/repos/o/r/contents/.flaky/config.yml?ref=main' && config !== null ? { content: Buffer.from(config).toString('base64'), encoding: 'base64' }
+      : null;
+    res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(body ?? { message: 'Not Found' }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, paths, close: () => server.close() };
+}
+
+function fwAsync(args: string[], env: Record<string, string>): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [cli, ...args], { env: { ...process.env, ...env } });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+test('with --github, report and quarantine obey the config on the default branch, not the local checkout', async () => {
+  const off = await fakeGitHub('enabled: false\n');
+  try {
+    const w = workspace('github-config-off', 'level: investigate\n');
+    const r = await fwAsync(['report', '--github', 'o/r', '--repo-dir', w.dir, '--out', w.out], { GITHUB_TOKEN: 'x', GITHUB_API_URL: off.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /switched off .* report wrote nothing/);
+    assert.equal(existsSync(w.out), false);
+    assert.ok(!off.paths.some((p) => p.includes('/actions/')), 'no runs read once switched off');
+  } finally {
+    off.close();
+  }
+
+  const missing = await fakeGitHub(null);
+  try {
+    const w = workspace('github-config-missing', 'level: quarantine\n');
+    const r = await fwAsync(['quarantine', '--github', 'o/r', '--repo-dir', w.dir, '--out', w.out], { GITHUB_TOKEN: 'x', GITHUB_API_URL: missing.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /quarantine needs level quarantine or higher, but .flaky\/config.yml sets level observe/);
+  } finally {
+    missing.close();
+  }
 });

@@ -11,6 +11,8 @@ import { testIdOf, type Run } from '../observation.ts';
 
 export interface GitHubApi {
   json<T>(path: string): Promise<T>;
+  /** Like json, but null when GitHub answers 404. */
+  maybeJson<T>(path: string): Promise<T | null>;
   /** Downloads a zip archive and returns its text files by path. */
   files(path: string): Promise<Map<string, string>>;
 }
@@ -48,6 +50,23 @@ const VITEST_UNHANDLED = 'vitest unhandled errors';
 
 export async function defaultBranch(api: GitHubApi, repo: string): Promise<string> {
   return (await api.json<{ default_branch: string }>(`/repos/${repo}`)).default_branch;
+}
+
+/** docs.github.com/en/rest/repos/contents#get-repository-content: a file comes back base64-encoded, a missing one as 404. */
+export async function readRepoFile(api: GitHubApi, repo: string, path: string, ref: string): Promise<string | null> {
+  const file = await api.maybeJson<{ content: string; encoding: string }>(`/repos/${repo}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`);
+  if (!file) return null;
+  if (file.encoding !== 'base64') throw new Error(`${path} on ${repo}@${ref}: unexpected encoding ${file.encoding}`);
+  return Buffer.from(file.content, 'base64').toString('utf8');
+}
+
+export function encodePath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+/** GitHub Actions sets GITHUB_API_URL, which also points at GitHub Enterprise Server. */
+export function apiBase(): string {
+  return process.env.GITHUB_API_URL ?? 'https://api.github.com';
 }
 
 // A pull_request run tests a merge of the head with the base, not head_sha, and two runs on one head can
@@ -141,16 +160,18 @@ export function githubHeaders(token: string): Record<string, string> {
   };
 }
 
-export function githubApi(token: string, base = 'https://api.github.com'): GitHubApi {
+export function githubApi(token: string, base = apiBase()): GitHubApi {
   const headers = githubHeaders(token);
-  async function get(path: string): Promise<Response> {
+  async function get(path: string, allow404 = false): Promise<Response | null> {
     const response = await fetch(`${base}${path}`, { headers });
+    if (allow404 && response.status === 404) return null;
     if (!response.ok) throw new Error(`GitHub ${response.status} for ${path}: ${(await response.text()).slice(0, 200)}`);
     return response;
   }
   return {
-    json: async (path) => (await get(path)).json(),
-    files: async (path) => unzip(Buffer.from(await (await get(path)).arrayBuffer())),
+    json: async (path) => (await get(path))!.json(),
+    maybeJson: async (path) => (await (await get(path, true))?.json()) ?? null,
+    files: async (path) => unzip(Buffer.from(await (await get(path))!.arrayBuffer())),
   };
 }
 
