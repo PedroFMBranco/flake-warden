@@ -29,6 +29,12 @@ export interface Run {
   tests: TestResult[];
 }
 
+const SEPARATOR = ' :: ';
+
 export function testIdOf(file: string, name: string): string {
-  return `${file} :: ${name}`;
+  return `${file}${SEPARATOR}${name}`;
+}
+
+export function fileOf(testId: string): string {
+  return testId.split(SEPARATOR, 1)[0];
 }
