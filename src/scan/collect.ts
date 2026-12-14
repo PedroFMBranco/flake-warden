@@ -130,6 +130,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     let expired = 0;
     let attemptUnknown = 0;
     let notFlipped = 0;
+    const wanted: { run: ApiRun; artifact: ApiArtifact; jobKnown: boolean }[] = [];
     for (const a of flipped) {
       const listing = await get(`artifacts of run ${a.run.id}`, () =>
         client.json<{ artifacts: ApiArtifact[] }>(`/repos/${repo}/actions/runs/${a.run.id}/artifacts?per_page=${PAGE}`, (b) => ({ artifacts: b.artifacts.map(pickArtifact) })),
@@ -141,23 +142,25 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
       input.artifacts[String(a.run.id)] = usable;
       const attributed = usable.map((artifact) => attribute(artifact, a));
       attemptUnknown += attributed.filter((t) => t.attempt === null).length;
-      const wanted = attributed.filter((t) => showsFlip(t, a));
-      notFlipped += attributed.filter((t) => t.attempt !== null).length - wanted.length;
-      for (const { artifact } of wanted) {
-        if (artifact.size_in_bytes > options.maxArtifactBytes) {
-          notes.push(`artifact "${artifact.name}" on run ${a.run.id} is ${mb(artifact.size_in_bytes)}, over the ${mb(options.maxArtifactBytes)} cap; not downloaded`);
-          continue;
-        }
-        if (downloads >= options.maxDownloads) {
-          skippedForCap++;
-          continue;
-        }
-        downloads++;
-        const files = await get(`artifact "${artifact.name}" on run ${a.run.id}`, () =>
-          client.download(`/repos/${repo}/actions/artifacts/${artifact.id}/zip`, xmlFiles, { maxBytes: options.maxArtifactBytes, keep: 'refuse' }),
-        );
-        if (files) input.artifactFiles[String(artifact.id)] = JSON.parse(files);
+      const worth = attributed.filter((t) => showsFlip(t, a));
+      notFlipped += attributed.filter((t) => t.attempt !== null).length - worth.length;
+      wanted.push(...worth.map((t) => ({ run: a.run, artifact: t.artifact, jobKnown: t.job !== null })));
+    }
+    // An artifact tied to the flipped job by name is the likeliest to hold the failure, so it goes first.
+    for (const { run, artifact } of wanted.sort((x, y) => Number(y.jobKnown) - Number(x.jobKnown))) {
+      if (artifact.size_in_bytes > options.maxArtifactBytes) {
+        notes.push(`artifact "${artifact.name}" on run ${run.id} is ${mb(artifact.size_in_bytes)}, over the ${mb(options.maxArtifactBytes)} cap; not downloaded`);
+        continue;
       }
+      if (downloads >= options.maxDownloads) {
+        skippedForCap++;
+        continue;
+      }
+      downloads++;
+      const files = await get(`artifact "${artifact.name}" on run ${run.id}`, () =>
+        client.download(`/repos/${repo}/actions/artifacts/${artifact.id}/zip`, xmlFiles, { maxBytes: options.maxArtifactBytes, keep: 'refuse' }),
+      );
+      if (files) input.artifactFiles[String(artifact.id)] = JSON.parse(files);
     }
     if (skippedForCap > 0) notes.push(`--max-downloads: ${skippedForCap} more test-results artifact(s) were not downloaded after ${options.maxDownloads}`);
     if (expired > 0) notes.push(`${expired} test-results artifact(s) of flipped runs had expired`);

@@ -254,3 +254,24 @@ test('a missing repository fails the scan, while a later run-list error stops th
     'the run list stopped at 1 runs, back to 2026-01-10T10:00:00Z; the window starts 2026-01-01T00:00:00.000Z',
   ]);
 });
+
+test('with downloads to spare for only one, an artifact tied to the flipped job by name goes before one of unknown job', async () => {
+  const unit = (n: number, conclusion: string, start: string, end: string): ApiJob => ({ ...job(100 + n, n, conclusion, start, end), name: 'unit (linux)' });
+  const lint: ApiJob = { ...job(200, 1, 'success', '10:00', '10:15'), name: 'lint' };
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    [JOBS(1, 1)]: json({ total_count: 2, jobs: [unit(1, 'failure', '10:00', '10:10'), lint] }),
+    [JOBS(1, 2)]: json({ total_count: 2, jobs: [unit(2, 'success', '10:20', '10:30'), { ...lint, id: 201, run_attempt: 2 }] }),
+    [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({
+      total_count: 2,
+      artifacts: [
+        { id: 601, name: 'test-results', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:09:00Z' },
+        { id: 602, name: 'test-results linux', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:09:00Z' },
+      ],
+    }),
+    [`${BASE}/repos/o/r/actions/artifacts/602/zip`]: redirect('https://blob.test/602'),
+    'https://blob.test/602': () => new Response(new Uint8Array(zip({ 'junit.xml': '<testsuite><testcase classname="c" name="n"><failure/></testcase></testsuite>' }))),
+  };
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn }), options({ maxDownloads: 1, logs: false }));
+  assert.deepEqual(Object.keys(input.artifactFiles), ['602']);
+});
