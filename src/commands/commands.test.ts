@@ -240,3 +240,15 @@ test('investigate --live obeys the config on the default branch, and needs a tok
     remote.close();
   }
 });
+
+test('investigate without --live writes a handoff as a comment and label on the issue that report opened', () => {
+  const w = workspace('inv-dry', 'level: investigate\n');
+  assert.equal(fw(['report', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out]).status, 0);
+  const neverFails = `printf '<testsuites><testsuite><testcase classname="{file}" name="wobbles"/></testsuite></testsuites>' > {junit}`;
+  const r = fw(['investigate', '--test', 'a.test.ts :: wobbles', '--repo-dir', w.dir, '--out', w.out, '--test-command', neverFails]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /handoff: a\.test\.ts :: wobbles\n {2}could not reproduce: 0 failures in 200 runs/);
+  assert.match(r.stdout, /posted the handoff on issue #\d+ \(dry run/);
+  const actions = readFileSync(join(w.out, 'github', 'actions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; labels?: string[] });
+  assert.deepEqual(actions.slice(-2).map((a) => [a.action, a.labels ?? null]), [['comment', null], ['addLabels', ['needs-human']]]);
+});
