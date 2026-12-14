@@ -13,7 +13,8 @@ import type { ApiJob, ApiRun } from './types.ts';
 const BASE = 'https://api.test';
 const TOKEN = 'ghp_test_token_value';
 const NOW = new Date('2026-01-15T00:00:00Z');
-const LIST = (page: number) => `${BASE}/repos/o/r/actions/runs?status=completed&created=>=2026-01-01&per_page=100&page=${page}`;
+const LIST = (day: string, page = 1) => `${BASE}/repos/o/r/actions/runs?status=completed&created=${day}&per_page=100&page=${page}`;
+const TODAY = '2026-01-15';
 const JOBS = (run: number, attempt: number) => `${BASE}/repos/o/r/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100&page=1`;
 
 type Route = Response | (() => Response);
@@ -23,7 +24,8 @@ function fakeFetch(routes: Record<string, Route>, rate = { remaining: 4000, limi
   const requests: { url: string; headers: Record<string, string> }[] = [];
   const fn = (async (url: string, init?: RequestInit) => {
     requests.push({ url, headers: { ...(init?.headers as Record<string, string>) } });
-    const route = routes[url];
+    // Days with no route have no runs.
+    const route = routes[url] ?? (url.includes('/actions/runs?status=completed&created=') ? json({ total_count: 0, workflow_runs: [] }) : undefined);
     if (!route) return new Response(`no route for ${url}`, { status: 404 });
     const response = typeof route === 'function' ? route() : route.clone();
     if (url.startsWith(BASE)) {
@@ -73,47 +75,56 @@ function zip(files: Record<string, string>): Buffer {
   }
 }
 
-test('the 1000-run list cap is noted with the oldest run it reached', async () => {
+test('runs are listed one day per query, and a day past the 1000-run cap is noted', async () => {
   const routes: Record<string, Route> = {};
   for (let page = 1; page <= 10; page++) {
-    const runs = Array.from({ length: 100 }, (_, i) => run(page * 1000 + i, 1, `2026-01-${String(14 - page).padStart(2, '0')}T00:00:00Z`));
-    routes[LIST(page)] = json({ total_count: 2500, workflow_runs: runs });
+    routes[LIST('2026-01-14', page)] = json({ total_count: 1500, workflow_runs: Array.from({ length: 100 }, (_, i) => run(page * 1000 + i, 1, '2026-01-14T12:00:00Z')) });
   }
+  routes[LIST('2026-01-01')] = json({ total_count: 2, workflow_runs: [run(1, 1, '2026-01-01T09:00:00Z'), run(2, 1, '2026-01-01T08:00:00Z')] });
   const fake = fakeFetch(routes);
   const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn }), options());
-  assert.equal(input.runs.length, 1000);
-  assert.equal(input.usage.apiCalls, 10, 'never asks for page 11');
+  assert.equal(input.window.since, '2026-01-01T00:00:00.000Z');
+  assert.deepEqual([input.runs.length, input.runsInWindow, input.runs.at(-1)!.created_at], [1002, 1502, '2026-01-01T08:00:00Z']);
+  assert.ok(!fake.requests.some((r) => r.url.includes('2026-01-14&per_page=100&page=11')), 'never asks for page 11');
+  assert.equal(fake.requests.length, 15 + 9, 'one request for each of 15 days, and 9 more pages for the busy one');
   assert.deepEqual(input.notes, [
-    'run list cap: the API lists at most 1000 runs for one query and the window holds 2500, so only the newest 1000 were read, back to 2026-01-04T00:00:00Z; use fewer --days to cover the whole window',
+    'run list cap: the API lists at most 1000 runs for one query, and these days had more, so only the newest 1000 of each were read: 2026-01-14 (1500)',
   ]);
+});
+
+test('--max-runs stops the listing and says how far back it got', async () => {
+  const routes: Record<string, Route> = { [LIST(TODAY)]: json({ total_count: 3, workflow_runs: [run(1, 1), run(2, 1), run(3, 1)] }) };
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: fakeFetch(routes).fn }), options({ maxRuns: 2 }));
+  assert.equal(input.runs.length, 2);
+  assert.deepEqual(input.notes, ['--max-runs: stopped listing at 2 runs, back to 2026-01-10T10:00:00Z; the window starts 2026-01-01T00:00:00.000Z']);
 });
 
 test('a rate limit down to its reserve stops cleanly with a partial result and a note', async () => {
   const routes: Record<string, Route> = {
-    [LIST(1)]: json({ total_count: 3, workflow_runs: [run(1, 2), run(2, 2), run(3, 2)] }),
+    [LIST(TODAY)]: json({ total_count: 3, workflow_runs: [run(1, 2), run(2, 2), run(3, 2)] }),
     ...flippedRun(1),
     ...flippedRun(2),
     ...flippedRun(3),
   };
-  // Three requests take it from 103 to the reserve of 100: the list and both attempts of run 1.
-  const fake = fakeFetch(routes, { remaining: 103, limit: 5000 });
+  // Seventeen requests take it to the reserve of 100: one list request per day of the window, then both attempts of run 1.
+  const fake = fakeFetch(routes, { remaining: 117, limit: 5000 });
   const client = scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn });
   const input = await collect(client, options({ artifacts: false, logs: false }));
-  assert.equal(fake.requests.length, 3);
+  assert.equal(fake.requests.length, 17);
   const result = analyse(input);
   assert.deepEqual([result.totals.runsRerun, result.totals.runsRerunExamined, result.totals.flips], [3, 1, 1]);
-  assert.match(result.notes.at(-1)!, /^rate limit reached: rate limit down to 100 of 5000 requests after 3 calls .*Partial result: 3 runs listed, 1 of 3 re-run runs examined/);
+  assert.match(result.notes.at(-1)!, /^rate limit reached: rate limit down to 100 of 5000 requests after 17 calls .*Partial result: 3 runs listed, 1 of 3 re-run runs examined/);
 });
 
 test('a 403 rate-limit refusal also stops cleanly', async () => {
   const routes: Record<string, Route> = {
-    [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
     [JOBS(1, 1)]: () => new Response('API rate limit exceeded', { status: 403, headers: { 'retry-after': '60' } }),
   };
   const fake = fakeFetch(routes);
   const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: fake.fn }), options());
   assert.equal(input.runs.length, 1);
-  assert.match(input.notes.at(-1)!, /^rate limit reached: GitHub refused a request for its rate limit after 2 calls/);
+  assert.match(input.notes.at(-1)!, /^rate limit reached: GitHub refused a request for its rate limit after 16 calls/);
 });
 
 test('a second scan is served from the cache, and the cache holds no token or auth header', async () => {
@@ -121,7 +132,7 @@ test('a second scan is served from the cache, and the cache holds no token or au
   try {
     const log = '2026-01-10T10:09:00.0000000Z FAILED tests/test_api.py::test_health - assert 503 == 200\n';
     const routes: Record<string, Route> = {
-      [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+      [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
       ...flippedRun(1),
       [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
       [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log-11'),
@@ -130,14 +141,14 @@ test('a second scan is served from the cache, and the cache holds no token or au
     const first = fakeFetch(routes);
     const scan = (f: typeof fetch) => collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir, fetch: f }), options());
     const a = await scan(first.fn);
-    assert.equal(a.usage.apiCalls, 5);
+    assert.equal(a.usage.apiCalls, 15 + 4, 'one list request per day, two attempts, the artifact list and the log');
     const second = fakeFetch(routes);
     const b = await scan(second.fn);
-    assert.deepEqual([b.usage.apiCalls, b.usage.cacheHits, second.requests.length], [0, 5, 0]);
+    assert.deepEqual([b.usage.apiCalls, b.usage.cacheHits, second.requests.length], [0, 19, 0]);
     assert.deepEqual(analyse({ ...b, usage: a.usage }), analyse(a));
 
     const files = readdirSync(join(cacheDir, 'o', 'r'));
-    assert.equal(files.length, 5);
+    assert.equal(files.length, 19);
     for (const file of files) {
       const text = readFileSync(join(cacheDir, 'o', 'r', file), 'utf8');
       assert.ok(!text.includes(TOKEN) && !/authorization/i.test(text), `${file} holds no credentials`);
@@ -150,7 +161,7 @@ test('a second scan is served from the cache, and the cache holds no token or au
 test('the token goes to the API only, never to the redirect target, and a long log keeps its tail', async () => {
   const log = `${'x'.repeat(5000)}\n2026-01-10T10:09:00.0000000Z --- FAIL: TestServer (5.01s)\n`;
   const routes: Record<string, Route> = {
-    [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
     ...flippedRun(1),
     [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
     [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log-11'),
@@ -177,7 +188,7 @@ test('artifacts: test results are downloaded within the size and count caps, oth
     { id: 505, name: 'junit-old', size_in_bytes: 900, expired: true, created_at: '2026-01-10T10:29:00Z' },
   ];
   const routes: Record<string, Route> = {
-    [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
     ...flippedRun(1),
     [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: artifacts.length, artifacts }),
     [`${BASE}/repos/o/r/actions/artifacts/501/zip`]: redirect('https://blob.test/501'),
@@ -202,7 +213,7 @@ test('artifacts: test results are downloaded within the size and count caps, oth
 
 test('an expired log is a note, not a crash', async () => {
   const routes: Record<string, Route> = {
-    [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
     ...flippedRun(1),
     [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
     [`${BASE}/repos/o/r/actions/jobs/11/logs`]: () => new Response('Gone', { status: 410 }),

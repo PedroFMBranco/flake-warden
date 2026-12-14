@@ -12,7 +12,7 @@ export interface CollectOptions {
   repo: RepoRef;
   days: number;
   now: Date;
-  /** Runs to list, newest first. The API lists at most 1000 for one query. */
+  /** Runs to list, newest first, one day at a time. */
   maxRuns: number;
   /** Re-run runs whose attempts are fetched, newest first. */
   maxReruns: number;
@@ -26,7 +26,7 @@ export interface CollectOptions {
 
 export const DEFAULTS = {
   days: 30,
-  maxRuns: 1000,
+  maxRuns: 5000,
   maxReruns: 300,
   maxDownloads: 30,
   maxArtifactBytes: 20 * 1024 * 1024,
@@ -36,11 +36,14 @@ export const DEFAULTS = {
 
 const PAGE = 100;
 const API_LIST_CAP = 1000;
+// Not in the docs: total_count never reads above 2500, whatever the query matches.
+const TOTAL_COUNT_CAP = 2500;
 const MAX_JOB_PAGES = 10;
 
 export async function collect(client: ScanClient, options: CollectOptions): Promise<ScanInput> {
   const repo = options.repo.full;
-  const since = new Date(options.now.getTime() - options.days * 86_400_000);
+  // Whole UTC days, as the API's created filter counts them.
+  const since = new Date(`${new Date(options.now.getTime() - options.days * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`);
   const input: ScanInput = {
     repo,
     window: { days: options.days, since: since.toISOString(), until: options.now.toISOString() },
@@ -66,36 +69,44 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     }
   }
 
-  const created = since.toISOString().slice(0, 10);
-  const wanted = Math.min(options.maxRuns, API_LIST_CAP);
+  // One query per day: the API lists at most 1000 runs for one query, which a busy repository passes in a
+  // few days, so a single query for the window would quietly cover only its newest part.
   const seen = new Set<number>();
-  for (let page = 1; (page - 1) * PAGE < wanted; page++) {
-    const path = `/repos/${repo}/actions/runs?status=completed&created=>=${created}&per_page=${PAGE}&page=${page}`;
-    // The run list is the one request a scan cannot do without, so its errors are not swallowed.
-    let body: { total_count: number; workflow_runs: ApiRun[] };
-    try {
-      body = await client.json(path);
-    } catch (error) {
-      if (error instanceof RateLimitStop) break;
-      throw error;
+  const cappedDays: string[] = [];
+  let listStopped = false;
+  for (const day of daysBack(since, options.now)) {
+    if (listStopped || input.runs.length >= options.maxRuns) break;
+    for (let page = 1; page <= API_LIST_CAP / PAGE; page++) {
+      const path = `/repos/${repo}/actions/runs?status=completed&created=${day}&per_page=${PAGE}&page=${page}`;
+      // The run list is the one request a scan cannot do without, so its errors are not swallowed.
+      let body: { total_count: number; workflow_runs: ApiRun[] };
+      try {
+        body = await client.json(path);
+      } catch (error) {
+        if (!(error instanceof RateLimitStop)) throw error;
+        listStopped = true;
+        break;
+      }
+      if (page === 1) {
+        input.runsInWindow += body.total_count;
+        if (body.total_count > API_LIST_CAP) cappedDays.push(`${day} (${body.total_count >= TOTAL_COUNT_CAP ? `${TOTAL_COUNT_CAP} or more` : body.total_count})`);
+      }
+      for (const r of body.workflow_runs) {
+        if (seen.has(r.id) || input.runs.length >= options.maxRuns) continue;
+        seen.add(r.id);
+        input.runs.push(pickRun(r));
+      }
+      if (body.workflow_runs.length < PAGE || input.runs.length >= options.maxRuns) break;
     }
-    if (page === 1) input.runsInWindow = body.total_count;
-    for (const r of body.workflow_runs) {
-      if (seen.has(r.id) || input.runs.length >= wanted) continue;
-      seen.add(r.id);
-      input.runs.push(pickRun(r));
-    }
-    if (body.workflow_runs.length < PAGE) break;
   }
   const oldest = input.runs.at(-1)?.created_at ?? 'none';
-  if (input.runsInWindow > input.runs.length) {
-    if (input.runs.length >= API_LIST_CAP) {
-      notes.push(`run list cap: the API lists at most ${API_LIST_CAP} runs for one query and the window holds ${input.runsInWindow}, so only the newest ${input.runs.length} were read, back to ${oldest}; use fewer --days to cover the whole window`);
-    } else if (input.runs.length >= options.maxRuns) {
-      notes.push(`--max-runs: listed the newest ${input.runs.length} of ${input.runsInWindow} completed runs, back to ${oldest}`);
-    } else {
-      notes.push(`listed ${input.runs.length} of ${input.runsInWindow} completed runs before stopping, back to ${oldest}`);
-    }
+  if (cappedDays.length > 0) {
+    notes.push(`run list cap: the API lists at most ${API_LIST_CAP} runs for one query, and these days had more, so only the newest ${API_LIST_CAP} of each were read: ${cappedDays.join(', ')}`);
+  }
+  if (input.runs.length >= options.maxRuns && input.runsInWindow > input.runs.length) {
+    notes.push(`--max-runs: stopped listing at ${input.runs.length} runs, back to ${oldest}; the window starts ${input.window.since}`);
+  } else if (listStopped) {
+    notes.push(`the run list stopped at ${input.runs.length} runs, back to ${oldest}; the window starts ${input.window.since}`);
   }
 
   const reruns = input.runs.filter((r) => r.run_attempt > 1);
@@ -174,6 +185,13 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     notes.push(`rate limit reached: ${stopped}. Partial result: ${input.runs.length} runs listed, ${done} of ${reruns.length} re-run runs examined; run again later and the cache picks up where this stopped`);
   }
   return input;
+}
+
+/** Every UTC date from now back to since, newest first, as YYYY-MM-DD. */
+function daysBack(since: Date, now: Date): string[] {
+  const days: string[] = [];
+  for (let t = Date.parse(now.toISOString().slice(0, 10)); t >= since.getTime(); t -= 86_400_000) days.push(new Date(t).toISOString().slice(0, 10));
+  return days;
 }
 
 async function attemptJobs(client: ScanClient, repo: string, runId: number, attempt: number): Promise<ApiJob[]> {

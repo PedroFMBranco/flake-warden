@@ -20,7 +20,7 @@ artifact or log downloads, so only job-level flips are found.
 options:
   --days N              window, counted back from now (default ${DEFAULTS.days})
   --json                print the ScanResult as JSON
-  --max-runs N          runs to list, newest first; the API stops at 1000 (default ${DEFAULTS.maxRuns})
+  --max-runs N          runs to list, newest first, one query per day (default ${DEFAULTS.maxRuns})
   --max-reruns N        re-run runs whose attempts are fetched (default ${DEFAULTS.maxReruns})
   --max-downloads N     test-results artifacts to download (default ${DEFAULTS.maxDownloads})
   --max-artifact-mb N   largest artifact to download (default ${DEFAULTS.maxArtifactBytes / 1024 / 1024})
