@@ -6,7 +6,7 @@ import { render } from './scan.ts';
 const result: ScanResult = {
   repo: 'o/r',
   window: { days: 14, since: '2026-01-01T00:00:00.000Z', until: '2026-01-15T00:00:00.000Z', oldestRunListed: '2026-01-01T03:00:00Z' },
-  totals: { runsReported: 120, runsListed: 120, runsRerun: 6, runsRerunExamined: 6, runsFailedNotRerun: 9, attemptsMissing: 0, flips: 4, runsWithFlips: 4, rerunMs: 5_400_000, apiCalls: 31, cacheHits: 0 },
+  totals: { runsReported: 120, runsListed: 120, runsRerun: 6, runsRerunExamined: 6, runsFailedNotRerun: 9, attemptsMissing: 0, approvalWaits: 0, flips: 4, runsWithFlips: 4, rerunMs: 5_400_000, apiCalls: 31, cacheHits: 0 },
   jobs: [
     {
       workflow: 'CI',

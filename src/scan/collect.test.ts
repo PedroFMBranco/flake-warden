@@ -275,3 +275,15 @@ test('with downloads to spare for only one, an artifact tied to the flipped job 
   const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn }), options({ maxDownloads: 1, logs: false }));
   assert.deepEqual(Object.keys(input.artifactFiles), ['602']);
 });
+
+test('an attempt that lists no jobs gets one more request, for its conclusion', async () => {
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    [JOBS(1, 1)]: json({ total_count: 0, jobs: [] }),
+    [JOBS(1, 2)]: json({ total_count: 1, jobs: [job(12, 2, 'success', '10:20', '10:30')] }),
+    [`${BASE}/repos/o/r/actions/runs/1/attempts/1`]: json({ id: 1, run_attempt: 1, conclusion: 'action_required', status: 'completed' }),
+  };
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn }), options());
+  assert.deepEqual(input.attemptConclusions, { '1/1': 'action_required' });
+  assert.equal(analyse(input).totals.approvalWaits, 1);
+});

@@ -30,6 +30,7 @@ export interface RunAnalysis {
   /** Failed executions that a later attempt ran again. */
   rerun: Execution[];
   missingAttempts: number[];
+  approvalWaits: number[];
   duplicateNames: string[];
 }
 
@@ -76,7 +77,11 @@ export function executionsOf(attempts: ApiJob[][]): Map<string, Execution[]> {
   return byName;
 }
 
-export function analyseRun(run: ApiRun, attempts: ApiJob[][]): RunAnalysis {
+// A fork's pull request waits for a maintainer's approval in an attempt that concludes action_required and runs
+// no jobs; approving it starts the next attempt. That empty attempt is expected, not missing data.
+const APPROVAL = 'action_required';
+
+export function analyseRun(run: ApiRun, attempts: ApiJob[][], conclusions: Record<string, string | null> = {}): RunAnalysis {
   const workflow = workflowOf(run);
   const executions = executionsOf(attempts);
   const flips: Flip[] = [];
@@ -94,16 +99,17 @@ export function analyseRun(run: ApiRun, attempts: ApiJob[][]): RunAnalysis {
     executions,
     flips,
     rerun,
-    missingAttempts: attempts.flatMap((jobs, i) => (jobs.length === 0 ? [i + 1] : [])),
+    missingAttempts: attempts.flatMap((jobs, i) => (jobs.length === 0 && conclusions[`${run.id}/${i + 1}`] !== APPROVAL ? [i + 1] : [])),
+    approvalWaits: attempts.flatMap((jobs, i) => (jobs.length === 0 && conclusions[`${run.id}/${i + 1}`] === APPROVAL ? [i + 1] : [])),
     duplicateNames,
   };
 }
 
-export function analyseRuns(input: Pick<ScanInput, 'runs' | 'jobs'>): RunAnalysis[] {
+export function analyseRuns(input: Pick<ScanInput, 'runs' | 'jobs'> & Partial<Pick<ScanInput, 'attemptConclusions'>>): RunAnalysis[] {
   return input.runs.flatMap((run) => {
     if (run.run_attempt < 2) return [];
     const attempts = attemptsOf(input, run);
-    return attempts ? [analyseRun(run, attempts)] : [];
+    return attempts ? [analyseRun(run, attempts, input.attemptConclusions)] : [];
   });
 }
 

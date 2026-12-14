@@ -50,6 +50,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     runsReported: 0,
     runs: [],
     jobs: {},
+    attemptConclusions: {},
     artifacts: {},
     artifactFiles: {},
     logs: {},
@@ -120,6 +121,12 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
       const jobs = await get(`jobs of run ${run.id} attempt ${attempt}`, () => attemptJobs(client, repo, run.id, attempt));
       if (!jobs) break;
       input.jobs[`${run.id}/${attempt}`] = jobs;
+      if (jobs.length === 0) {
+        const found = await get(`attempt ${attempt} of run ${run.id}`, () =>
+          client.json<{ conclusion: string | null }>(`/repos/${repo}/actions/runs/${run.id}/attempts/${attempt}`, (b) => ({ conclusion: b.conclusion })),
+        );
+        if (found) input.attemptConclusions[`${run.id}/${attempt}`] = found.conclusion;
+      }
     }
   }
 

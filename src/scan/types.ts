@@ -50,6 +50,8 @@ export interface ScanInput {
   runs: ApiRun[];
   /** Jobs of one attempt, keyed `${runId}/${attempt}`. A missing key means that attempt was not fetched. */
   jobs: Record<string, ApiJob[]>;
+  /** The conclusion of an attempt that listed no jobs, keyed like `jobs`. `action_required` means it waited for approval. */
+  attemptConclusions: Record<string, string | null>;
   /** Artifacts of one run, keyed by run id. Listed only for runs with a flip. */
   artifacts: Record<string, ApiArtifact[]>;
   /** The XML files of one downloaded artifact, keyed by artifact id, then by path in the archive. */
@@ -133,14 +135,16 @@ export interface ScanTotals {
   /** GitHub's total_count summed over the days listed: at least the runs listed, never the whole window after a stop. */
   runsReported: number;
   runsListed: number;
-  /** Listed runs with run_attempt above 1. */
+  /** Listed runs with run_attempt above 1, including runs whose earlier attempt only waited for approval. */
   runsRerun: number;
   /** Re-run runs whose every attempt was fetched. */
   runsRerunExamined: number;
   /** Listed runs that concluded failure on their first and only attempt. */
   runsFailedNotRerun: number;
-  /** Attempts of examined runs whose job list came back empty. */
+  /** Attempts of examined runs that listed no jobs without having waited for approval: a flip there cannot be seen. */
   attemptsMissing: number;
+  /** Attempts that waited for a maintainer's approval (`action_required`) and ran no jobs. The next attempt is not a re-run. */
+  approvalWaits: number;
   flips: number;
   runsWithFlips: number;
   rerunMs: number;

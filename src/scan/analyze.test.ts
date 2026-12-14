@@ -45,6 +45,7 @@ function input(extra: Partial<ScanInput>): ScanInput {
     runsReported: 2,
     runs: [RUN, { ...RUN, id: 8, run_attempt: 1, conclusion: 'failure', html_url: 'https://github.com/o/r/actions/runs/8' }],
     jobs: JOBS,
+    attemptConclusions: {},
     artifacts: {},
     artifactFiles: {},
     logs: {},
@@ -60,7 +61,7 @@ test('totals: runs, re-runs, flips, re-run time and runs that failed and were ne
   const r = analyse(input({}));
   assert.deepEqual(
     { ...r.totals },
-    { runsReported: 2, runsListed: 2, runsRerun: 1, runsRerunExamined: 1, runsFailedNotRerun: 1, attemptsMissing: 0, flips: 1, runsWithFlips: 1, rerunMs: 600_000, apiCalls: 5, cacheHits: 0 },
+    { runsReported: 2, runsListed: 2, runsRerun: 1, runsRerunExamined: 1, runsFailedNotRerun: 1, attemptsMissing: 0, approvalWaits: 0, flips: 1, runsWithFlips: 1, rerunMs: 600_000, apiCalls: 5, cacheHits: 0 },
   );
   assert.deepEqual(r.jobs.map((j) => [j.job, j.flips, j.rerunMs]), [['test', 1, 600_000]]);
   assert.equal(r.window.oldestRunListed, '2026-01-02T10:00:00Z');
@@ -115,5 +116,14 @@ test('missing attempt data is a note and a count, and the run shows no flip', ()
   const r = analyse(input({ jobs: { '7/1': [], '7/2': JOBS['7/2'] } }));
   assert.equal(r.totals.attemptsMissing, 1);
   assert.equal(r.totals.flips, 0);
-  assert.match(r.notes.join('\n'), /attempt data missing: run 7 listed no jobs for attempt 1/);
+  assert.deepEqual(r.notes, ['attempt data missing: 1 re-run run(s) had an attempt that listed no jobs and did not wait for approval, so a flip there cannot be seen: https://github.com/o/r/actions/runs/7']);
+});
+
+test('an empty attempt that waited for approval is neither missing data nor a re-run', () => {
+  // As recorded on apache/airflow: a fork's pull request run, attempt 1 action_required with no jobs, attempt 2 ran.
+  const r = analyse(input({ jobs: { '7/1': [], '7/2': JOBS['7/2'] }, attemptConclusions: { '7/1': 'action_required' } }));
+  assert.deepEqual([r.totals.attemptsMissing, r.totals.approvalWaits, r.totals.flips, r.totals.rerunMs], [0, 1, 0, 0]);
+  assert.deepEqual(r.notes, [
+    "1 run(s) counted as re-run only waited for a maintainer's approval in an earlier attempt (action_required, no jobs); that is not a re-run: https://github.com/o/r/actions/runs/7",
+  ]);
 });

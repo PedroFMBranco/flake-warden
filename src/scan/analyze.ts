@@ -15,9 +15,6 @@ export function analyse(input: ScanInput): ScanResult {
   let logsWithoutMatch = 0;
 
   for (const a of analyses) {
-    if (a.missingAttempts.length > 0) {
-      notes.push(`attempt data missing: run ${a.run.id} listed no jobs for attempt ${a.missingAttempts.join(', ')}, so a flip there cannot be seen (${a.run.html_url})`);
-    }
     if (a.duplicateNames.length > 0) {
       notes.push(`run ${a.run.id} has several jobs named ${a.duplicateNames.map((n) => `"${n}"`).join(', ')} in one attempt; they are counted as one job, so a flip there may be overcounted`);
     }
@@ -51,6 +48,14 @@ export function analyse(input: ScanInput): ScanResult {
       }
     }
   }
+  const missing = analyses.filter((a) => a.missingAttempts.length > 0);
+  if (missing.length > 0) {
+    notes.push(`attempt data missing: ${missing.length} re-run run(s) had an attempt that listed no jobs and did not wait for approval, so a flip there cannot be seen: ${examples(missing.map((a) => a.run.html_url))}`);
+  }
+  const waited = analyses.filter((a) => a.approvalWaits.length > 0);
+  if (waited.length > 0) {
+    notes.push(`${waited.length} run(s) counted as re-run only waited for a maintainer's approval in an earlier attempt (action_required, no jobs); that is not a re-run: ${examples(waited.map((a) => a.run.html_url))}`);
+  }
   if (logsRead > 0) notes.push(`${logsRead} failed job log(s) read; ${logsWithoutMatch} had no failing-test line the patterns recognise (Vitest, Jest, pytest, Go, Ginkgo, Maven surefire)`);
 
   const flips = analyses.reduce((n, a) => n + a.flips.length, 0);
@@ -64,6 +69,7 @@ export function analyse(input: ScanInput): ScanResult {
       runsRerunExamined: analyses.length,
       runsFailedNotRerun: input.runs.filter((r) => r.run_attempt === 1 && r.conclusion === 'failure').length,
       attemptsMissing: analyses.reduce((n, a) => n + a.missingAttempts.length, 0),
+      approvalWaits: analyses.reduce((n, a) => n + a.approvalWaits.length, 0),
       flips,
       runsWithFlips: analyses.filter((a) => a.flips.length > 0).length,
       rerunMs: rerunMs(analyses),
@@ -74,6 +80,10 @@ export function analyse(input: ScanInput): ScanResult {
     tests: candidates(found),
     notes,
   };
+}
+
+function examples(urls: string[]): string {
+  return urls.length > 3 ? `${urls.slice(0, 3).join(', ')} and ${urls.length - 3} more` : urls.join(', ');
 }
 
 function rerunMs(analyses: RunAnalysis[]): number {
