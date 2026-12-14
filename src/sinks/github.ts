@@ -19,6 +19,9 @@ export interface NewIssue {
   labels: string[];
 }
 
+/** Only the fields given change. `labels` replaces the whole set, as the REST API does. */
+export type IssueChange = Partial<NewIssue>;
+
 /** A pull request that changes exactly one file, on its own branch cut from the default branch head. */
 export interface FilePullRequest {
   branch: string;
@@ -38,9 +41,10 @@ export interface PullRequest {
 
 export interface GitHubWriter {
   describe: string;
-  listOpenIssues(label: string): Promise<Issue[]>;
+  /** Every open issue, pull requests left out. */
+  listOpenIssues(): Promise<Issue[]>;
   createIssue(issue: NewIssue): Promise<Issue>;
-  updateIssueBody(number: number, body: string): Promise<void>;
+  updateIssue(number: number, change: IssueChange): Promise<void>;
   /** Pull requests are issues too, so this comments on either. */
   comment(number: number, body: string): Promise<void>;
   openFilePullRequest(pr: FilePullRequest): Promise<PullRequest>;
@@ -56,7 +60,6 @@ interface RestIssue {
 }
 
 const PAGE = 100;
-const MAX_PAGES = 10;
 
 function encodePath(path: string): string {
   return path.split('/').map(encodeURIComponent).join('/');
@@ -88,22 +91,23 @@ export function githubWriter(token: string, repo: string, options: { base?: stri
     describe: `GitHub ${repo}`,
 
     // docs.github.com/en/rest/issues/issues#list-repository-issues: the list includes pull requests, marked by `pull_request`.
-    async listOpenIssues(label) {
+    // No label filter and no page cap: an issue whose labels were dropped, or that sits past page 10, must
+    // still be found by its marker, or the next report would open a duplicate.
+    async listOpenIssues() {
       const issues: Issue[] = [];
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const batch = await must<RestIssue[]>('GET', `/repos/${repo}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=${PAGE}&page=${page}`);
+      for (let page = 1; ; page++) {
+        const batch = await must<RestIssue[]>('GET', `/repos/${repo}/issues?state=open&per_page=${PAGE}&page=${page}`);
         issues.push(...batch.filter((i) => i.pull_request === undefined).map(toIssue));
-        if (batch.length < PAGE) break;
+        if (batch.length < PAGE) return issues;
       }
-      return issues;
     },
 
     async createIssue(issue) {
       return toIssue(await must<RestIssue>('POST', `/repos/${repo}/issues`, { title: issue.title, body: issue.body, labels: issue.labels }));
     },
 
-    async updateIssueBody(number, body) {
-      await must('PATCH', `/repos/${repo}/issues/${number}`, { body });
+    async updateIssue(number, change) {
+      await must('PATCH', `/repos/${repo}/issues/${number}`, change);
     },
 
     async comment(number, body) {
@@ -151,7 +155,7 @@ export function githubWriter(token: string, repo: string, options: { base?: stri
 
 type Action =
   | { action: 'createIssue'; number: number; title: string; labels: string[]; body: string; file: string }
-  | { action: 'updateIssue'; number: number; body: string; file: string }
+  | { action: 'updateIssue'; number: number; change: IssueChange; file: string }
   | { action: 'comment'; number: number; body: string; file: string }
   | { action: 'openPullRequest'; number: number; branch: string; path: string; title: string; body: string; file: string };
 
@@ -172,7 +176,7 @@ export function dryRunWriter(dir: string): GitHubWriter {
     const byNumber = new Map<number, Issue>();
     for (const a of actions()) {
       if (a.action === 'createIssue') byNumber.set(a.number, { number: a.number, title: a.title, body: a.body, labels: a.labels, url: `dry-run#${a.number}` });
-      if (a.action === 'updateIssue') byNumber.get(a.number)!.body = a.body;
+      if (a.action === 'updateIssue') Object.assign(byNumber.get(a.number)!, a.change);
     }
     return byNumber;
   };
@@ -181,8 +185,8 @@ export function dryRunWriter(dir: string): GitHubWriter {
   return {
     describe: `dry run, writing to ${dir}`,
 
-    async listOpenIssues(label) {
-      return [...issues().values()].filter((i) => i.labels.includes(label));
+    async listOpenIssues() {
+      return [...issues().values()];
     },
 
     async createIssue(issue) {
@@ -193,11 +197,11 @@ export function dryRunWriter(dir: string): GitHubWriter {
       return created;
     },
 
-    async updateIssueBody(number, body) {
+    async updateIssue(number, change) {
       const issue = issues().get(number);
       if (!issue) throw new Error(`dry run has no issue #${number}`);
       const file = `issue-${number}.md`;
-      record({ action: 'updateIssue', number, body, file }, file, issueFile({ ...issue, body }));
+      record({ action: 'updateIssue', number, change, file }, file, issueFile({ ...issue, ...change }));
     },
 
     async comment(number, body) {

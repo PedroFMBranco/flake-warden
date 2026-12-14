@@ -10,18 +10,19 @@ export interface SyncResult {
   unchanged: Issue[];
 }
 
-// Both labels are searched, so a flaky test that turns broken updates its issue instead of opening a second one.
+// Every open issue is searched, not only labelled ones: GitHub drops labels when the token lacks push access,
+// and a flaky test that turns broken must update its issue instead of opening a second one.
 export async function openIssuesByKey(writer: GitHubWriter): Promise<Map<string, Issue>> {
   const byKey = new Map<string, Issue>();
-  for (const label of [FLAKY_LABEL, BROKEN_LABEL]) {
-    for (const issue of await writer.listOpenIssues(label)) {
-      const key = markerKey(issue.body);
-      const known = key && byKey.get(key);
-      if (key && (!known || issue.number < known.number)) byKey.set(key, issue);
-    }
+  for (const issue of await writer.listOpenIssues()) {
+    const key = markerKey(issue.body);
+    const known = key && byKey.get(key);
+    if (key && (!known || issue.number < known.number)) byKey.set(key, issue);
   }
   return byKey;
 }
+
+const CATEGORY_LABELS = [FLAKY_LABEL, BROKEN_LABEL];
 
 const normalise = (body: string): string => body.replace(/\r\n/g, '\n').trimEnd();
 
@@ -31,13 +32,14 @@ export async function syncIssues(drafts: readonly IssueDraft[], writer: GitHubWr
   for (const draft of drafts) {
     const existing = open.get(draft.key);
     if (!existing) {
-      const created = await writer.createIssue({ title: draft.title, body: draft.body, labels: draft.labels });
-      // GitHub drops labels silently without push access. The next run could not find this issue and would open it again.
-      const dropped = draft.labels.filter((l) => !created.labels.includes(l));
-      if (dropped.length > 0) throw new Error(`issue #${created.number} was created without label(s) ${dropped.join(', ')}; give the token push access before the next report`);
-      result.created.push(created);
+      result.created.push(await writer.createIssue({ title: draft.title, body: draft.body, labels: draft.labels }));
+    } else if (existing.title !== draft.title) {
+      // The category changed (flaky to broken or back). Swap only our label: a human's labels stay.
+      const labels = [...existing.labels.filter((l) => !CATEGORY_LABELS.includes(l)), ...draft.labels];
+      await writer.updateIssue(existing.number, { title: draft.title, body: draft.body, labels });
+      result.updated.push({ ...existing, title: draft.title, body: draft.body, labels });
     } else if (normalise(existing.body) !== normalise(draft.body)) {
-      await writer.updateIssueBody(existing.number, draft.body);
+      await writer.updateIssue(existing.number, { body: draft.body });
       result.updated.push({ ...existing, body: draft.body });
     } else {
       result.unchanged.push(existing);

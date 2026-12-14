@@ -74,17 +74,16 @@ test('the writer refuses to put a file on the default branch', async () => {
   assert.deepEqual(f.calls.filter((c) => c.method !== 'GET'), []);
 });
 
-test('listing issues drops pull requests and reads every page', async () => {
-  const page1 = Array.from({ length: 100 }, (_, i) => ({ number: i + 1, title: 't', body: null, html_url: '', labels: [{ name: 'flaky-test' }] }));
-  page1[0] = { ...page1[0], pull_request: {} } as (typeof page1)[number];
-  const f = fakeFetch({
-    'GET /repos/o/r/issues?state=open&labels=flaky-test&per_page=100&page=1': { json: page1 },
-    'GET /repos/o/r/issues?state=open&labels=flaky-test&per_page=100&page=2': { json: [{ number: 200, title: 't', body: 'b', html_url: '', labels: ['flaky-test'] }] },
-  });
-  const issues = await githubWriter('t', 'o/r', { fetch: f }).listOpenIssues('flaky-test');
-  assert.equal(issues.length, 100);
+test('listing issues reads every open issue on every page, without a label filter, and drops pull requests', async () => {
+  const page = (n: number) => Array.from({ length: 100 }, (_, i) => ({ number: n * 100 + i + 1, title: 't', body: null, html_url: '', labels: [] as unknown[] }));
+  const routes: Record<string, { json: unknown }> = {};
+  for (let n = 0; n < 11; n++) routes[`GET /repos/o/r/issues?state=open&per_page=100&page=${n + 1}`] = { json: page(n) };
+  (routes['GET /repos/o/r/issues?state=open&per_page=100&page=1'].json as object[])[0] = { number: 1, title: 't', body: null, html_url: '', labels: [], pull_request: {} };
+  routes['GET /repos/o/r/issues?state=open&per_page=100&page=12'] = { json: [{ number: 5000, title: 't', body: 'b', html_url: '', labels: ['flaky-test'] }] };
+  const issues = await githubWriter('t', 'o/r', { fetch: fakeFetch(routes) }).listOpenIssues();
+  assert.equal(issues.length, 1100);
   assert.ok(!issues.some((i) => i.number === 1));
-  assert.deepEqual(issues.at(-1), { number: 200, title: 't', body: 'b', labels: ['flaky-test'], url: '' });
+  assert.deepEqual(issues.at(-1), { number: 5000, title: 't', body: 'b', labels: ['flaky-test'], url: '' });
   assert.equal(issues[0].body, '');
 });
 
@@ -96,11 +95,13 @@ test('issue writes use the issues endpoints and send only the fields they change
   });
   const writer = githubWriter('t', 'o/r', { fetch: f });
   await writer.createIssue({ title: 'T', body: 'B', labels: ['flaky-test'] });
-  await writer.updateIssueBody(3, 'B2');
+  await writer.updateIssue(3, { body: 'B2' });
+  await writer.updateIssue(3, { title: 'T2', body: 'B3', labels: ['broken-test'] });
   await writer.comment(3, 'C');
   assert.deepEqual(f.calls, [
     { method: 'POST', path: '/repos/o/r/issues', body: { title: 'T', body: 'B', labels: ['flaky-test'] } },
     { method: 'PATCH', path: '/repos/o/r/issues/3', body: { body: 'B2' } },
+    { method: 'PATCH', path: '/repos/o/r/issues/3', body: { title: 'T2', body: 'B3', labels: ['broken-test'] } },
     { method: 'POST', path: '/repos/o/r/issues/3/comments', body: { body: 'C' } },
   ]);
 });
@@ -114,16 +115,17 @@ test('the dry run writes files and reads its own issues back on the next run', a
     const opened = await first.openFilePullRequest(pr);
 
     const second = dryRunWriter(dir);
-    assert.deepEqual((await second.listOpenIssues('flaky-test')).map((i) => [i.number, i.body]), [[1, 'body 1']]);
-    assert.deepEqual(await second.listOpenIssues('broken-test'), []);
-    await second.updateIssueBody(1, 'body 2');
-    assert.equal((await second.listOpenIssues('flaky-test'))[0].body, 'body 2');
+    assert.deepEqual((await second.listOpenIssues()).map((i) => [i.number, i.body]), [[1, 'body 1']]);
+    await second.updateIssue(1, { body: 'body 2' });
+    assert.equal((await second.listOpenIssues())[0].body, 'body 2');
+    await second.updateIssue(1, { title: 'Broken test: a', labels: ['broken-test'] });
+    assert.deepEqual((await dryRunWriter(dir).listOpenIssues()).map((i) => [i.title, i.labels, i.body]), [['Broken test: a', ['broken-test'], 'body 2']]);
     assert.deepEqual(await second.openFilePullRequest(pr), { ...opened, created: false });
 
     assert.deepEqual(readdirSync(dir).sort(), ['actions.jsonl', 'comment-1-1.md', 'issue-1.md', 'pr-2.md']);
-    assert.match(readFileSync(join(dir, 'issue-1.md'), 'utf8'), /^# Flaky test: a\n\nLabels: flaky-test\n\n---\n\nbody 2$/);
+    assert.match(readFileSync(join(dir, 'issue-1.md'), 'utf8'), /^# Broken test: a\n\nLabels: broken-test\n\n---\n\nbody 2$/);
     assert.match(readFileSync(join(dir, 'pr-2.md'), 'utf8'), /Branch: flake-warden\/quarantine-abc/);
-    assert.equal(readFileSync(join(dir, 'actions.jsonl'), 'utf8').trim().split('\n').length, 4);
+    assert.equal(readFileSync(join(dir, 'actions.jsonl'), 'utf8').trim().split('\n').length, 5);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

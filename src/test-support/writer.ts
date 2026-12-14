@@ -12,8 +12,8 @@ export function fakeWriter(seed: Issue[] = []): FakeWriter {
     describe: 'fake',
     issues,
     writes,
-    async listOpenIssues(label) {
-      return issues.filter((i) => i.labels.includes(label)).map((i) => ({ ...i }));
+    async listOpenIssues() {
+      return issues.map((i) => ({ ...i }));
     },
     async createIssue(issue) {
       const created = { number: Math.max(0, ...issues.map((i) => i.number)) + 1, ...issue, url: '' };
@@ -21,8 +21,8 @@ export function fakeWriter(seed: Issue[] = []): FakeWriter {
       writes.push(`create #${created.number}`);
       return created;
     },
-    async updateIssueBody(number, body) {
-      issues.find((i) => i.number === number)!.body = body;
+    async updateIssue(number, change) {
+      Object.assign(issues.find((i) => i.number === number)!, change);
       writes.push(`update #${number}`);
     },
     async comment(number) {

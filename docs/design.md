@@ -77,7 +77,7 @@ A missing file means `observe`, enabled. An unknown level or an unknown key is a
 
 ## Issues and the weekly summary
 
-`report` opens one issue per flaky test (label `flaky-test`) and one per broken test (label `broken-test`). Each body starts with `<!-- flake-warden:test=<first 12 hex chars of sha1(test id)> -->`, and later runs find the issue by that marker and update it. Running `report` twice in a row creates nothing the second time. It never closes an issue; a test that stops being flaky shows up under "No longer flaky" in the summary instead. If GitHub drops the labels on a new issue, because the token lacks push access, the report stops rather than open duplicates on later runs.
+`report` opens one issue per flaky test (label `flaky-test`) and one per broken test (label `broken-test`). Each body starts with `<!-- flake-warden:test=<first 12 hex chars of sha1(test id)> -->`, and later runs find the issue by that marker among all open issues, whatever their labels, and update it. Running `report` twice in a row creates nothing the second time, even when GitHub dropped the labels because the token lacks push access. When a test moves between flaky and broken, its issue gets the new title and label; other labels on it stay. It never closes an issue; a test that stops being flaky shows up under "No longer flaky" in the summary instead.
 
 `gate` prints a note for a failing check, with each failed test marked as a new failure, broken, known flaky or quarantined. New failures come first, because they are the ones to look at.
 
