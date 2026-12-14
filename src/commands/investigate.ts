@@ -6,7 +6,7 @@ import { UsageError } from '../cli-error.ts';
 import { mayWrite, readConfig } from '../config.ts';
 import { claudeAgent } from '../investigate/agent.ts';
 import { investigate } from '../investigate/investigate.ts';
-import { renderHandoff, renderPullRequest } from '../investigate/render.ts';
+import { formatCost, renderHandoff, renderPullRequest } from '../investigate/render.ts';
 import { DEFAULT_TEST_COMMAND, vitestRepro } from '../investigate/repro.ts';
 
 export const summary = 'let an agent fix one flaky test, or hand it to a human';
@@ -73,6 +73,6 @@ export async function run(args: string[]): Promise<void> {
 
   console.log(`${inv.outcome}${inv.where ? ` (${inv.where})` : ''}: ${inv.testId}`);
   console.log(`  ${handoff ? inv.handoffReason : inv.attempts.at(-1)?.reason}`);
-  console.log(`  ${inv.attempts.length} attempt(s), $${inv.costUsd.toFixed(2)}, ${(inv.durationMs / 60_000).toFixed(1)} min`);
+  console.log(`  ${inv.attempts.length} attempt(s), ${formatCost(inv.costUsd)}, ${(inv.durationMs / 60_000).toFixed(1)} min`);
   console.log(`  ${dir}`);
 }

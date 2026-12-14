@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { AgentRunner } from './agent.ts';
-import { investigate, parseReport, weakening, whereOf } from './investigate.ts';
+import { investigate, parseReport, verificationRuns, weakening, whereOf } from './investigate.ts';
 import type { Repro, ReproResult } from './repro.ts';
 import { renderHandoff, renderPullRequest } from './render.ts';
 
@@ -39,6 +39,7 @@ function fakeRepro(isFixed: (dir: string) => boolean, extra: Partial<ReproResult
         skipped: new Map(),
         samples: new Map([[TEST, [{ message: 'expected undefined to equal order', stack: ['❯ test/a.test.ts:1:30'] }]]]),
         crashed: 0,
+        unhandled: 0,
         ...extra,
       };
     },
@@ -153,7 +154,15 @@ test('a test that never fails in the baseline is handed off without calling the 
 });
 
 test('weakening only looks at added lines in test files', () => {
-  const patch = ['+++ b/src/client.ts', '+  const options = { timeout: 50 };', '+++ b/test/a.test.ts', '+it.only("x", () => {})', '-it.skip("y")'].join('\n');
+  const patch = [
+    'diff --git a/src/client.ts b/src/client.ts',
+    '+++ b/src/client.ts',
+    '+  const options = { timeout: 50 };',
+    'diff --git a/test/a.test.ts b/test/a.test.ts',
+    '+++ b/test/a.test.ts',
+    '+it.only("x", () => {})',
+    '-it.skip("y")',
+  ].join('\n');
   assert.deepEqual(weakening(patch), ['skips or narrows tests']);
 });
 
@@ -182,4 +191,102 @@ test('a handoff lists each distinct failure once and ends its reason with one fu
   assert.match(handoff, /stopped: needs a design choice\.\n/);
   assert.equal(handoff.match(/^got 2$/gm)?.length, 1);
   assert.equal(handoff.match(/^got 3$/gm)?.length, 1);
+});
+
+// Each call returns the next result in turn, on top of a passing run of both tests; `calls` records the runs asked for.
+function sequenceRepro(results: Partial<ReproResult>[]): Repro & { calls: number[] } {
+  const calls: number[] = [];
+  return {
+    calls,
+    command: (file) => `npx vitest run ${file}`,
+    async run(_file, runs) {
+      calls.push(runs);
+      const step = results[Math.min(calls.length, results.length) - 1];
+      return {
+        runs,
+        failures: new Map(),
+        ran: new Map([
+          [TEST, runs],
+          [OTHER, runs],
+        ]),
+        skipped: new Map(),
+        samples: new Map(),
+        crashed: 0,
+        unhandled: 0,
+        ...step,
+      };
+    },
+  };
+}
+
+const awaitFix = (cwd: string) => {
+  writeFileSync(join(cwd, 'test', 'a.test.ts'), 'it("saves an order", async () => { await repo.save(order); })\n');
+  return json(fixReport);
+};
+
+test('a fix that stops another test from running is rejected, even when the target passes', async () => {
+  const repro = sequenceRepro([{ failures: new Map([[TEST, 12]]) }, { ran: new Map([[TEST, 50]]) }]);
+  const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro });
+  assert.equal(inv.outcome, 'handoff');
+  assert.match(inv.attempts[0].reason, /tests that ran in every run before no longer do: test\/a\.test\.ts :: lists orders \(0 of 50\)/);
+});
+
+test('a fix that introduces unhandled errors is rejected', async () => {
+  const repro = sequenceRepro([{ failures: new Map([[TEST, 12]]) }, { unhandled: 3 }]);
+  const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro });
+  assert.equal(inv.outcome, 'handoff');
+  assert.match(inv.attempts[0].reason, /introduced unhandled errors, in 3 of 50 runs/);
+});
+
+test('a fix whose verification runs crashed or timed out is rejected', async () => {
+  const repro = sequenceRepro([{ failures: new Map([[TEST, 12]]) }, { runs: 49, crashed: 1 }]);
+  const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro });
+  assert.equal(inv.outcome, 'handoff');
+  assert.match(inv.attempts[0].reason, /1 of 50 runs crashed or hit the time cap/);
+});
+
+test('a rare failure extends the baseline to 200 runs, and the fix must pass enough runs to rule out luck', async () => {
+  const repro = sequenceRepro([{ failures: new Map([[TEST, 1]]) }, { failures: new Map([[TEST, 2]]) }, {}]);
+  const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro });
+  assert.deepEqual(repro.calls, [50, 150, 199]);
+  assert.equal(inv.outcome, 'fix-test');
+  assert.deepEqual([inv.repro.runs, inv.repro.failures, inv.repro.verifyRuns], [200, 3, 199]);
+});
+
+test('fewer than 3 failures in 200 runs is handed off without calling the agent', async () => {
+  const agent = scriptedAgent([]);
+  const repro = sequenceRepro([{ failures: new Map([[TEST, 1]]) }, { failures: new Map([[TEST, 1]]) }]);
+  const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent, repro });
+  assert.equal(inv.outcome, 'handoff');
+  assert.match(inv.handoffReason, /could not reproduce reliably: 2 failure\(s\) in 200 runs/);
+  assert.equal(agent.prompts.length, 0);
+});
+
+test('verification runs make a no-op change pass by luck under 5% of the time, capped at 500', () => {
+  assert.equal(verificationRuns(50, 12 / 50), 50);
+  assert.equal(verificationRuns(50, 3 / 200), 199);
+  assert.ok((1 - 3 / 200) ** 199 < 0.05 && (1 - 3 / 200) ** 198 >= 0.05);
+  assert.equal(verificationRuns(50, 0.001), 500);
+  assert.equal(verificationRuns(600, 0.5), 600);
+});
+
+test('weakening rejects runner config changes anywhere, inline timeouts and try/catch in tests', () => {
+  const diff = (path: string, ...added: string[]) => [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, ...added.map((l) => `+${l}`)].join('\n');
+  assert.deepEqual(weakening(diff('packages/api/vitest.config.mts', 'export default {}')), ['changes test runner config']);
+  assert.deepEqual(weakening(['diff --git a/jest.config.js b/jest.config.js', 'deleted file mode 100644', '--- a/jest.config.js', '+++ /dev/null'].join('\n')), ['changes test runner config']);
+  assert.deepEqual(weakening(diff('vitest.workspace', "['packages/*']")), ['changes test runner config']);
+  assert.deepEqual(weakening(diff('src/setup.ts', 'vi.setConfig({ testTimeout: 60_000 })')), ['changes test runner config']);
+  assert.deepEqual(weakening(diff('test/a.test.ts', '}, 30_000)')), ['raises a timeout']);
+  assert.deepEqual(weakening(diff('test/a.test.ts', '  }, 10000);')), ['raises a timeout']);
+  assert.deepEqual(weakening(diff('test/a.test.ts', '  } catch {')), ['wraps test code in try/catch']);
+  assert.deepEqual(weakening(diff('test/a.test.ts', 'const total = items.reduce((sum, i) => { return sum + i; }, 0);')), []);
+  assert.deepEqual(weakening(diff('src/client.ts', '} catch (error) {', '}, 30_000)')), []);
+});
+
+test('an agent turn of unknown cost leaves the total unknown instead of counting it as free', async () => {
+  const agent: AgentRunner = { run: async () => ({ text: '', sessionId: '', costUsd: null, deniedTools: [], error: 'claude hit the time cap of 15 min' }) };
+  const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent, repro: fakeRepro(testFixed) });
+  assert.equal(inv.attempts[0].costUsd, null);
+  assert.equal(inv.costUsd, null);
+  assert.match(renderHandoff(inv), /Spent [\d.]+ min and an unknown amount over 1 attempt/);
 });

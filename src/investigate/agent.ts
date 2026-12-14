@@ -7,7 +7,8 @@ import { scrubbedEnv } from './workspace.ts';
 export interface AgentTurn {
   text: string;
   sessionId: string;
-  costUsd: number;
+  /** Null when the run ended without reporting its cost. */
+  costUsd: number | null;
   deniedTools: string[];
   error?: string;
 }
@@ -50,7 +51,11 @@ export function claudeAgent(options: ClaudeOptions): AgentRunner {
         let err = '';
         child.stdout.on('data', (d) => (out += d));
         child.stderr.on('data', (d) => (err += d));
-        const timer = setTimeout(() => child.kill('SIGTERM'), options.timeoutMs);
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          child.kill('SIGTERM');
+        }, options.timeoutMs);
         child.on('close', (code) => {
           clearTimeout(timer);
           try {
@@ -64,12 +69,13 @@ export function claudeAgent(options: ClaudeOptions): AgentRunner {
             resolve({
               text: json.result ?? '',
               sessionId: json.session_id,
-              costUsd: json.total_cost_usd ?? 0,
+              costUsd: json.total_cost_usd ?? null,
               deniedTools: (json.permission_denials ?? []).map((d) => (d.tool_input?.command ? `${d.tool_name}: ${d.tool_input.command}` : d.tool_name)),
               ...(json.is_error ? { error: json.result ?? 'agent reported an error' } : {}),
             });
           } catch {
-            resolve({ text: '', sessionId: resume ?? '', costUsd: 0, deniedTools: [], error: `claude exited ${code}: ${(err || out).slice(0, 400)}` });
+            const error = timedOut ? `claude hit the time cap of ${options.timeoutMs / 60_000} min` : `claude exited ${code}: ${(err || out).slice(0, 400)}`;
+            resolve({ text: '', sessionId: resume ?? '', costUsd: null, deniedTools: [], error });
           }
         });
       });

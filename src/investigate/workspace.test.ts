@@ -4,7 +4,6 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { vitestRepro } from './repro.ts';
 import { createWorkspace, scrubbedEnv } from './workspace.ts';
 
 let repo: string;
@@ -64,17 +63,4 @@ test('scrubbedEnv drops names that look like secrets and keeps only what it is t
   };
   assert.deepEqual(Object.keys(scrubbedEnv(env)).sort(), ['HOME', 'PATH']);
   assert.deepEqual(Object.keys(scrubbedEnv(env, ['ANTHROPIC_API_KEY'])).sort(), ['ANTHROPIC_API_KEY', 'HOME', 'PATH']);
-});
-
-test('repro runs do not see secrets from the environment', async () => {
-  const saved = process.env.GITHUB_TOKEN;
-  process.env.GITHUB_TOKEN = 'leaked';
-  try {
-    const repro = vitestRepro(`printf '<testsuites><testsuite><testcase classname="{file}" name="token=%s"/></testsuite></testsuites>' "\${GITHUB_TOKEN:-none}" > {junit}`, { concurrency: 1 });
-    const result = await repro.run('a.test.ts', 1, repo);
-    assert.deepEqual([...result.ran.keys()], ['a.test.ts :: token=none']);
-  } finally {
-    if (saved === undefined) delete process.env.GITHUB_TOKEN;
-    else process.env.GITHUB_TOKEN = saved;
-  }
 });

@@ -23,7 +23,7 @@ At no level does it merge, delete a test, change CI config, or turn off a check.
 3. **Investigate, with the agent.** The agent starts from the pattern report.
    - If there is a pattern, it reproduces the failure under that condition and checks how the condition affects the test. One example: the test always fails after test X, so run it after X and then without X.
    - If there is no pattern, it works from the failure messages and stack traces.
-4. **Fix or hand off.** A fix counts only when it is verified: the test passes 50 of 50 re-runs after the fix, where it failed before. A verified fix becomes a draft pull request with the before and after numbers. If the agent can't verify a fix within its attempt cap or its budget, it hands the test to a human.
+4. **Fix or hand off.** A fix counts only when it is verified: the test passes every one of at least 50 re-runs after the fix, where it failed before. A verified fix becomes a draft pull request with the before and after numbers. If the agent can't verify a fix within its attempt cap or its budget, it hands the test to a human.
 5. **A human decides.** They merge the fix, take over the handoff, or close it.
 
 ## Detection rules
@@ -112,11 +112,23 @@ On four censuses of 50 runs, the miner found the expected signal for both order-
 
 ## The investigator
 
-`investigate` copies the repository into a throwaway workspace and hides the paths it is told to hide, such as the answer key. It runs the test's file 50 times with a new random order each time, to measure the fail rate before any change. A test that never fails there is handed off without calling the agent.
+`investigate` needs level `investigate` in `.flaky/config.yml`. It copies the repository into a throwaway workspace and hides the paths it is told to hide, such as the answer key. `node_modules` comes in as a copy-on-write clone (`cp -c` on macOS, `cp --reflink=auto` elsewhere) and is made read-only, except for the two cache folders Vite writes on every run (`.vite` and `.vite-temp`), which start empty. The harness keeps its git snapshot of the workspace in a separate temporary folder, so nothing inside the workspace leads to it.
+
+It runs the test's file 50 times with a new random order each time, to measure the fail rate before any change. Fewer than 3 failures cannot tell a fix from luck, so a baseline with fewer is extended to 200 runs. A test that still fails fewer than 3 times is handed off without calling the agent. Each test run has a time cap of 5 minutes; a run that hits it is killed with its whole process group and counts as crashed.
 
 The agent is a headless Claude Code run in restricted mode. Its file tools stay inside the workspace, the only command it can run is the test runner, and it has no web tool and no MCP server. It gets the test id, the fail rate, the repro command, the pattern report and the recent failures, and it ends with a JSON verdict: fix or handoff, where, the cause, and ranked hypotheses.
 
-The harness, not the agent, decides whether a fix counts. The test must pass every one of 50 runs, it must run in each of them, and no test in the file that never failed before may start failing. A change that adds skips, retries or longer timeouts to a test file is rejected. A rejected attempt resumes the same agent session with the reason, up to three attempts and a spending cap per attempt. Then it hands off.
+The harness, not the agent, decides whether a fix counts:
+
+- The fix must pass every verification run. There are at least 50, and more when the test fails rarely: enough that a change that fixes nothing passes by luck less than 5% of the time, which is `ln(0.05) / ln(1 - p)` runs for a baseline fail rate `p`, up to 500.
+- Every test that ran in every baseline run must still run in every verification run. Deleting or skipping a polluter is rejected as surely as skipping the target.
+- No test in the file that never failed before may start failing, the change may not introduce unhandled errors, and no verification run may crash or hit the time cap.
+- A change that adds skips, retries, longer timeouts (an option or a number passed as a test's third argument) or a `catch` to a test file is rejected. So is any change to a test runner config file, or a `vi.setConfig` call anywhere.
+- A loosened assertion cannot be told apart from a real fix by a pattern, so the pull request asks the reviewer to read the assertion diff.
+
+A rejected attempt resumes the same agent session with the reason, up to three attempts and a spending cap per attempt. Then it hands off. An attempt that ends without reporting its cost, such as one that hit its time cap, records the cost as unknown, and so does the total.
+
+A verified fix that changes only test files is a test fix. Any other verified fix, including one that changes test and product code together, is recorded as a product fix with `where` set to `product` or `both`. The eval accepts a fix only when `where` matches the place the answer key names.
 
 ## The handoff
 

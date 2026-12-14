@@ -4,6 +4,10 @@ function minutes(ms: number): string {
   return `${(ms / 60_000).toFixed(1)} min`;
 }
 
+export function formatCost(usd: number | null): string {
+  return usd === null ? 'an unknown amount' : `$${usd.toFixed(2)}`;
+}
+
 export function renderPullRequest(inv: Investigation): string {
   const fix = inv.attempts.find((a) => a.verified)!;
   return `## Fix flaky test
@@ -17,7 +21,7 @@ export function renderPullRequest(inv: Investigation): string {
 
 **Change:** ${fix.report?.summary || 'see the diff'} (${inv.where === 'test' ? 'test code' : inv.where === 'product' ? 'product code' : 'test and product code'}: ${fix.changedFiles.join(', ')})
 
-${inv.patternReport ? `**Pattern report it started from:**\n\n${inv.patternReport}\n\n` : ''}Draft opened by flake-warden after ${inv.attempts.length} attempt(s), ${minutes(inv.durationMs)}, $${inv.costUsd.toFixed(2)}. A human reviews and merges it.
+${inv.patternReport ? `**Pattern report it started from:**\n\n${inv.patternReport}\n\n` : ''}Draft opened by flake-warden after ${inv.attempts.length} attempt(s), ${minutes(inv.durationMs)}, ${formatCost(inv.costUsd)}. It rejects skips, retries, longer timeouts, try/catch and test runner config changes, but it cannot tell a real fix from a loosened assertion, so review the assertion diff. A human reviews and merges it.
 `;
 }
 
@@ -57,6 +61,6 @@ export function renderHandoff(inv: Investigation): string {
   if (distinct.length === 0) lines.push('None captured.');
   for (const f of distinct) lines.push('```', f.message, ...f.stack, '```');
   if (inv.patch) lines.push('', '### Last attempted change (not verified)', '', '```diff', inv.patch.trim(), '```');
-  lines.push('', `Spent ${minutes(inv.durationMs)} and $${inv.costUsd.toFixed(2)} over ${inv.attempts.length} attempt(s).`, '');
+  lines.push('', `Spent ${minutes(inv.durationMs)} and ${formatCost(inv.costUsd)} over ${inv.attempts.length} attempt(s).`, '');
   return lines.join('\n');
 }

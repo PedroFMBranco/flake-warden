@@ -1,6 +1,6 @@
 import type { Failure } from '../observation.ts';
 import type { AgentRunner } from './agent.ts';
-import type { Repro, ReproResult } from './repro.ts';
+import { mergeRepro, type Repro, type ReproResult } from './repro.ts';
 import { createWorkspace, type Workspace } from './workspace.ts';
 
 export type Outcome = 'fix-test' | 'fix-product' | 'handoff';
@@ -22,7 +22,8 @@ export interface Attempt {
   changedFiles: string[];
   targetFailures: number | null;
   regressions: string[];
-  costUsd: number;
+  /** Null when the agent turn ended without reporting its cost, for example on a timeout. */
+  costUsd: number | null;
   deniedTools: string[];
   report: AgentReport | null;
 }
@@ -31,14 +32,16 @@ export interface Investigation {
   testId: string;
   file: string;
   patternReport: string | null;
-  repro: { command: string; runs: number; failures: number; samples: Failure[] };
+  /** `runs` and `failures` are the baseline; `verifyRuns` is how many runs a fix had to pass. */
+  repro: { command: string; runs: number; failures: number; verifyRuns: number; samples: Failure[] };
   outcome: Outcome;
   where: Where | null;
   /** Why the agent handed off, or why its fix did not count. Empty for a verified fix. */
   handoffReason: string;
   attempts: Attempt[];
   patch: string | null;
-  costUsd: number;
+  /** Null when any attempt's cost is unknown. */
+  costUsd: number | null;
   durationMs: number;
 }
 
@@ -51,6 +54,21 @@ export interface InvestigateOptions {
   maxAttempts: number;
   agent: AgentRunner;
   repro: Repro;
+}
+
+/** A baseline needs this many failures before a fix can be told apart from luck. */
+export const MIN_BASELINE_FAILURES = 3;
+/** A baseline with fewer failures is extended to this many runs before giving up. */
+export const MAX_BASELINE_RUNS = 200;
+export const MAX_VERIFY_RUNS = 500;
+
+/**
+ * Runs a fix must pass so that a change that fixes nothing passes by luck less than 5% of the time:
+ * (1 - p)^n < 0.05 for the baseline fail rate p. Never fewer than asked for.
+ */
+export function verificationRuns(minimum: number, failRate: number): number {
+  const needed = failRate >= 1 ? 0 : Math.ceil(Math.log(0.05) / Math.log(1 - failRate));
+  return Math.max(minimum, Math.min(MAX_VERIFY_RUNS, needed));
 }
 
 export async function investigate(options: InvestigateOptions): Promise<Investigation> {
@@ -66,25 +84,34 @@ export async function investigate(options: InvestigateOptions): Promise<Investig
 
 async function run(options: InvestigateOptions, ws: Workspace, file: string, started: number): Promise<Investigation> {
   const { testId, runs } = options;
-  const baseline = await options.repro.run(file, runs, ws.dir);
+  let baseline = await options.repro.run(file, runs, ws.dir);
+  if (baseline.ran.has(testId) && (baseline.failures.get(testId) ?? 0) < MIN_BASELINE_FAILURES && baseline.runs < MAX_BASELINE_RUNS) {
+    baseline = mergeRepro(baseline, await options.repro.run(file, MAX_BASELINE_RUNS - baseline.runs, ws.dir));
+  }
   const baseFailures = baseline.failures.get(testId) ?? 0;
+  const verifyRuns = verificationRuns(runs, baseFailures / Math.max(1, baseline.runs));
+  // A fix may not stop any test from running, not only the target: deleting a polluter would also "fix" it.
+  const required = [...baseline.ran].filter(([, n]) => n === baseline.runs).map(([id]) => id);
   const attempts: Attempt[] = [];
   const result = (outcome: Outcome, where: Where | null, handoffReason: string, patch: string | null): Investigation => ({
     testId,
     file,
     patternReport: options.patternReport ?? null,
-    repro: { command: options.repro.command(file), runs: baseline.runs, failures: baseFailures, samples: baseline.samples.get(testId) ?? [] },
+    repro: { command: options.repro.command(file), runs: baseline.runs, failures: baseFailures, verifyRuns, samples: baseline.samples.get(testId) ?? [] },
     outcome,
     where,
     handoffReason,
     attempts,
     patch,
-    costUsd: attempts.reduce((sum, a) => sum + a.costUsd, 0),
+    costUsd: attempts.reduce<number | null>((sum, a) => (sum === null || a.costUsd === null ? null : sum + a.costUsd), 0),
     durationMs: Date.now() - started,
   });
 
   if (!baseline.ran.has(testId)) return result('handoff', null, `the test did not run in ${baseline.runs} runs of its file`, null);
   if (baseFailures === 0) return result('handoff', null, `could not reproduce: 0 failures in ${baseline.runs} runs of its file`, null);
+  if (baseFailures < MIN_BASELINE_FAILURES) {
+    return result('handoff', null, `could not reproduce reliably: ${baseFailures} failure(s) in ${baseline.runs} runs of its file, fewer than ${MIN_BASELINE_FAILURES}`, null);
+  }
 
   let prompt = firstPrompt(testId, options.repro.command(file), baseline, baseFailures, options.patternReport);
   let session: string | undefined;
@@ -128,15 +155,18 @@ async function run(options: InvestigateOptions, ws: Workspace, file: string, sta
       continue;
     }
 
-    const after = await options.repro.run(file, runs, ws.dir);
+    const after = await options.repro.run(file, verifyRuns, ws.dir);
     attempt.targetFailures = after.failures.get(testId) ?? 0;
     attempt.regressions = [...after.failures.keys()].filter((id) => id !== testId && (baseline.failures.get(id) ?? 0) === 0);
-    const ranEveryRun = (after.ran.get(testId) ?? 0) === after.runs && after.runs > 0;
+    const ranIn = (id: string) => after.ran.get(id) ?? 0;
+    const stopped = required.filter((id) => id !== testId && ranIn(id) < after.runs);
 
-    if (!ranEveryRun) attempt.reason = `the test ran in only ${after.ran.get(testId) ?? 0} of ${after.runs} runs after the change`;
+    if (after.crashed > 0) attempt.reason = `${after.crashed} of ${verifyRuns} runs crashed or hit the time cap`;
+    else if (ranIn(testId) < after.runs || after.runs === 0) attempt.reason = `the test ran in only ${ranIn(testId)} of ${after.runs} runs after the change`;
+    else if (stopped.length) attempt.reason = `tests that ran in every run before no longer do: ${stopped.map((id) => `${id} (${ranIn(id)} of ${after.runs})`).join(', ')}`;
     else if (attempt.targetFailures > 0) attempt.reason = `the test still failed ${attempt.targetFailures} of ${after.runs} runs (before: ${baseFailures} of ${baseline.runs})`;
     else if (attempt.regressions.length) attempt.reason = `tests that never failed before now fail: ${attempt.regressions.join(', ')}`;
-    else if (after.crashed > 0) attempt.reason = `${after.crashed} runs crashed before writing a report`;
+    else if (after.unhandled > 0 && baseline.unhandled === 0) attempt.reason = `the change introduced unhandled errors, in ${after.unhandled} of ${after.runs} runs`;
     else {
       attempt.verified = true;
       attempt.reason = `passed ${after.runs} of ${after.runs} runs (before: failed ${baseFailures} of ${baseline.runs})`;
@@ -157,18 +187,31 @@ export function whereOf(files: string[]): Where {
   return test && product ? 'both' : test ? 'test' : 'product';
 }
 
+const RUNNER_CONFIG = /(^|\/)((vite|vitest|jest)\.(config|workspace)\.[cm]?[jt]s|vitest\.workspace(\.json)?)$/;
+const RUNNER_CONFIG_LABEL = 'changes test runner config';
+
+// Added lines in test files. Loosened assertions are not on this list: no pattern tells them apart from a
+// real fix, so the pull request asks the reviewer to read the assertion diff instead.
 const WEAKENING: [RegExp, string][] = [
   [/\.(skip|only|todo|fails)\b/, 'skips or narrows tests'],
   [/\b(retry|repeats)\s*[:(]/, 'adds retries'],
   [/\b(testTimeout|hookTimeout)\b|\{\s*timeout\s*:/, 'raises a timeout'],
+  [/\}\s*,\s*\d[\d_]{2,}\s*\)/, 'raises a timeout'],
+  [/\bcatch\b/, 'wraps test code in try/catch'],
 ];
 
 export function weakening(patch: string): string[] {
   const found = new Set<string>();
   let inTestFile = false;
   for (const line of patch.split('\n')) {
-    if (line.startsWith('+++ ')) inTestFile = TEST_PATH.test(line.slice(4)) || /vitest\.config|jest\.config/.test(line);
-    else if (inTestFile && line.startsWith('+')) for (const [pattern, label] of WEAKENING) if (pattern.test(line)) found.add(label);
+    const header = line.match(/^diff --git a\/(.+) b\/(.+)$/);
+    if (header) {
+      if (RUNNER_CONFIG.test(header[1]) || RUNNER_CONFIG.test(header[2])) found.add(RUNNER_CONFIG_LABEL);
+      inTestFile = TEST_PATH.test(header[2]);
+    } else if (line.startsWith('+') && !line.startsWith('+++ ')) {
+      if (/\bvi\.setConfig\b/.test(line)) found.add(RUNNER_CONFIG_LABEL);
+      if (inTestFile) for (const [pattern, label] of WEAKENING) if (pattern.test(line)) found.add(label);
+    }
   }
   return [...found];
 }
@@ -212,7 +255,7 @@ ${samples || 'none captured'}
 How to work:
 - Find the root cause before changing anything. If the pattern report names a condition, reproduce the failure under that condition first and check how it affects the test. If it found no pattern, work from the failure messages and stack traces.
 - Fix the cause where it is, in the test or in the product code.
-- Never make the test pass by weakening it: no skip, no retries, no longer timeouts, no looser assertions, no deleting the test.
+- Never make the test pass by weakening it: no skip, no retries, no longer timeouts, no try/catch around test code, no looser assertions, no deleting or skipping any test, no changes to the test runner config.
 - If the cause is in product code and the right fix needs a design decision, or you cannot prove a cause, stop and hand off. A clear handoff is a good result.
 - The only command you can run is the test runner: npx vitest run <file> [options]. You cannot use git or the network.
 
