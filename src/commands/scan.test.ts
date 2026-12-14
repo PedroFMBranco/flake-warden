@@ -46,3 +46,8 @@ test('the terminal summary gives totals, then jobs by hours lost, then test cand
   assert.match(lines[at('CI / test (windows)')], /^\s+25 min  CI \/ test \(windows\)$/);
   assert.match(lines[at('CI / test (windows)') + 1], /3 flip\(s\) in 5 re-run run\(s\), last 2026-01-12, e\.g\. https:\/\/github\.com\/o\/r\/actions\/runs\/9\/job\/91/);
 });
+
+test('the header says when the runs read stop short of the window', () => {
+  const short = { ...result, window: { ...result.window, oldestRunListed: '2026-01-11T23:55:45Z' } };
+  assert.equal(render(short).split('\n')[0], 'o/r, last 14 days (2026-01-01 to 2026-01-15), runs read back to 2026-01-11 only');
+});

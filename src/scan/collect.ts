@@ -3,7 +3,7 @@
 
 import { unzip } from '../sources/github.ts';
 import { attribute, isTestResults, junitFindings, showsFlip } from './artifacts.ts';
-import { RateLimitStop, type ScanClient } from './client.ts';
+import { RequestsStopped, type ScanClient } from './client.ts';
 import { analyseRuns, jobKey } from './jobs.ts';
 import type { RepoRef } from './repo.ts';
 import type { ApiArtifact, ApiJob, ApiRun, ScanInput } from './types.ts';
@@ -26,6 +26,7 @@ export interface CollectOptions {
 
 export const DEFAULTS = {
   days: 30,
+  maxCalls: 1500,
   maxRuns: 5000,
   maxReruns: 300,
   maxDownloads: 30,
@@ -65,7 +66,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     try {
       return await fetchIt();
     } catch (error) {
-      if (!(error instanceof RateLimitStop)) notes.push(`${label}: ${(error as Error).message.split('\n')[0]}`);
+      if (!(error instanceof RequestsStopped)) notes.push(`${label}: ${(error as Error).message.split('\n')[0]}`);
       return undefined;
     }
   }
@@ -85,8 +86,8 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
         body = await client.json<typeof body>(path, (b) => ({ total_count: b.total_count, workflow_runs: b.workflow_runs.map(pickRun) }));
       } catch (error) {
         // Without a first page there is nothing to scan, and its error (such as a 404 for a missing repository) says why.
-        if (!listedAny && !(error instanceof RateLimitStop)) throw error;
-        if (!(error instanceof RateLimitStop)) notes.push(`run list for ${day} page ${page}: ${(error as Error).message}`);
+        if (!listedAny && !(error instanceof RequestsStopped)) throw error;
+        if (!(error instanceof RequestsStopped)) notes.push(`run list for ${day} page ${page}: ${(error as Error).message}`);
         listStopped = true;
         break;
       }
@@ -113,10 +114,14 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     notes.push(`the run list stopped at ${input.runs.length} runs, back to ${oldest}; the window starts ${input.window.since}`);
   }
 
+  // A run whose earlier attempt only waited for approval is not a re-run, so it does not use up --max-reruns.
   const reruns = input.runs.filter((r) => r.run_attempt > 1);
-  const examined = reruns.slice(0, options.maxReruns);
-  if (reruns.length > examined.length) notes.push(`--max-reruns: examined the newest ${examined.length} of ${reruns.length} re-run runs`);
-  for (const run of examined) {
+  let examined = 0;
+  let seenReruns = 0;
+  for (const run of reruns) {
+    if (examined >= options.maxReruns) break;
+    seenReruns++;
+    let approvals = 0;
     for (let attempt = 1; attempt <= run.run_attempt; attempt++) {
       const jobs = await get(`jobs of run ${run.id} attempt ${attempt}`, () => attemptJobs(client, repo, run.id, attempt));
       if (!jobs) break;
@@ -126,9 +131,12 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
           client.json<{ conclusion: string | null }>(`/repos/${repo}/actions/runs/${run.id}/attempts/${attempt}`, (b) => ({ conclusion: b.conclusion })),
         );
         if (found) input.attemptConclusions[`${run.id}/${attempt}`] = found.conclusion;
+        if (found?.conclusion === 'action_required') approvals++;
       }
     }
+    if (approvals < run.run_attempt - 1) examined++;
   }
+  if (seenReruns < reruns.length) notes.push(`--max-reruns: examined the newest ${options.maxReruns} re-run runs; ${reruns.length - seenReruns} older ones were not read`);
 
   const flipped = analyseRuns(input).filter((a) => a.flips.length > 0);
   if (options.artifacts) {
@@ -206,8 +214,8 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
 
   const stopped = client.stopped();
   if (stopped) {
-    const done = examined.filter((r) => input.jobs[`${r.id}/${r.run_attempt}`]).length;
-    notes.push(`rate limit reached: ${stopped}. Partial result: ${input.runs.length} runs listed, ${done} of ${reruns.length} re-run runs examined; run again later and the cache picks up where this stopped`);
+    const done = reruns.filter((r) => input.jobs[`${r.id}/${r.run_attempt}`]).length;
+    notes.push(`stopped early: ${stopped}. Partial result: ${input.runs.length} runs listed, ${done} of ${reruns.length} re-run runs examined; run again later and the cache picks up where this stopped`);
   }
   return input;
 }

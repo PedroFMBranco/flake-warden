@@ -113,7 +113,7 @@ test('a rate limit down to its reserve stops cleanly with a partial result and a
   assert.equal(fake.requests.length, 17);
   const result = analyse(input);
   assert.deepEqual([result.totals.runsRerun, result.totals.runsRerunExamined, result.totals.flips], [3, 1, 1]);
-  assert.match(result.notes.at(-1)!, /^rate limit reached: rate limit down to 100 of 5000 requests after 17 calls .*Partial result: 3 runs listed, 1 of 3 re-run runs examined/);
+  assert.match(result.notes.at(-1)!, /^stopped early: rate limit down to 100 of 5000 requests after 17 calls .*Partial result: 3 runs listed, 1 of 3 re-run runs examined/);
 });
 
 test('a 403 rate-limit refusal also stops cleanly', async () => {
@@ -124,7 +124,7 @@ test('a 403 rate-limit refusal also stops cleanly', async () => {
   const fake = fakeFetch(routes);
   const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: fake.fn }), options());
   assert.equal(input.runs.length, 1);
-  assert.match(input.notes.at(-1)!, /^rate limit reached: GitHub refused a request for its rate limit after 16 calls/);
+  assert.match(input.notes.at(-1)!, /^stopped early: GitHub refused a request for its rate limit after 16 calls/);
 });
 
 test('a second scan is served from the cache, and the cache holds no token or auth header', async () => {
@@ -320,4 +320,33 @@ test('a flipped job gets its log read unless JUnit tied to that same job names i
     ['c :: t', 'junit', ['CI / unit (a)']],
     ['TestB', 'log:go', ['CI / unit (b)']],
   ]);
+});
+
+test('the call budget stops the scan cleanly, retries included', async () => {
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 3, workflow_runs: [run(1, 2), run(2, 2), run(3, 2)] }),
+    ...flippedRun(1),
+    ...flippedRun(2),
+    ...flippedRun(3),
+  };
+  const fake = fakeFetch(routes);
+  // Two days in the window, then both attempts of run 1.
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn, maxCalls: 4 }), options({ days: 1 }));
+  assert.equal(fake.requests.length, 4);
+  assert.equal(analyse(input).totals.flips, 1);
+  assert.equal(input.notes.at(-1), 'stopped early: the call budget of 4 requests is spent (--max-calls). Partial result: 3 runs listed, 1 of 3 re-run runs examined; run again later and the cache picks up where this stopped');
+});
+
+test('a run that only waited for approval does not use up --max-reruns', async () => {
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 2, workflow_runs: [run(1, 2), run(2, 2)] }),
+    [JOBS(1, 1)]: json({ total_count: 0, jobs: [] }),
+    [`${BASE}/repos/o/r/actions/runs/1/attempts/1`]: json({ conclusion: 'action_required' }),
+    [JOBS(1, 2)]: json({ total_count: 1, jobs: [job(12, 2, 'success', '10:20', '10:30')] }),
+    ...flippedRun(2),
+  };
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn }), options({ maxReruns: 1, artifacts: false, logs: false }));
+  const r = analyse(input);
+  assert.deepEqual([r.totals.runsRerunExamined, r.totals.approvalWaits, r.totals.flips], [2, 1, 1]);
+  assert.ok(!input.notes.some((n) => n.startsWith('--max-reruns')));
 });

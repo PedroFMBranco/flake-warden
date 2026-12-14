@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { githubHeaders } from '../sources/github.ts';
 import type { RepoRef } from './repo.ts';
 
-/** Thrown instead of a request once the rate limit is down to its reserve. Cached answers are still served. */
-export class RateLimitStop extends Error {}
+/** Thrown instead of a request once the rate limit is down to its reserve or the call budget is spent. Cached answers are still served. */
+export class RequestsStopped extends Error {}
 
 export class HttpError extends Error {
   readonly status: number;
@@ -33,6 +33,8 @@ export interface ClientOptions {
   /** Root of the cache, such as out/scan-cache; null turns it off. */
   cacheDir: string | null;
   fetch?: typeof fetch;
+  /** Requests to send at most, retries included; cached answers do not count. */
+  maxCalls?: number;
   /** How to wait before a retry; tests pass one that does not. */
   wait?: (ms: number) => Promise<void>;
 }
@@ -86,9 +88,13 @@ export function scanClient(options: ClientOptions): ScanClient {
   }
 
   async function request(path: string, redirect: RequestRedirect): Promise<Response> {
-    if (stop) throw new RateLimitStop(stop);
+    if (stop) throw new RequestsStopped(stop);
     let response: Response;
     for (let attempt = 0; ; attempt++) {
+      if (options.maxCalls !== undefined && usage.apiCalls >= options.maxCalls) {
+        stop = `the call budget of ${options.maxCalls} requests is spent (--max-calls)`;
+        throw new RequestsStopped(stop);
+      }
       usage.apiCalls++;
       response = await doFetch(`${options.base}${path}`, { headers, redirect });
       if (!TRANSIENT.has(response.status) || attempt >= RETRY_AFTER_MS.length) break;
@@ -102,7 +108,7 @@ export function scanClient(options: ClientOptions): ScanClient {
     const limited = (response.status === 403 || response.status === 429) && (remaining === 0 || response.headers.has('retry-after'));
     if (limited) {
       stop = `GitHub refused a request for its rate limit after ${usage.apiCalls} calls${resetAt}`;
-      throw new RateLimitStop(stop);
+      throw new RequestsStopped(stop);
     }
     if (Number.isFinite(remaining) && remaining <= Math.min(RESERVE, Math.floor((Number.isFinite(limit) ? limit : 5000) / 10))) {
       stop = `rate limit down to ${remaining} of ${Number.isFinite(limit) ? limit : '?'} requests after ${usage.apiCalls} calls${resetAt}; stopped to keep a reserve`;

@@ -20,6 +20,7 @@ artifact or log downloads, so only job-level flips are found.
 options:
   --days N              window, counted back from now (default ${DEFAULTS.days})
   --json                print the ScanResult as JSON
+  --max-calls N         requests to send at most; cached answers are free (default ${DEFAULTS.maxCalls})
   --max-runs N          runs to list, newest first, one query per day (default ${DEFAULTS.maxRuns})
   --max-reruns N        re-run runs whose attempts are fetched (default ${DEFAULTS.maxReruns})
   --max-downloads N     test-results artifacts to download (default ${DEFAULTS.maxDownloads})
@@ -53,6 +54,7 @@ export async function run(args: string[]): Promise<void> {
     options: {
       days: { type: 'string', default: String(DEFAULTS.days) },
       json: { type: 'boolean', default: false },
+      'max-calls': { type: 'string', default: String(DEFAULTS.maxCalls) },
       'max-runs': { type: 'string', default: String(DEFAULTS.maxRuns) },
       'max-reruns': { type: 'string', default: String(DEFAULTS.maxReruns) },
       'max-downloads': { type: 'string', default: String(DEFAULTS.maxDownloads) },
@@ -70,7 +72,7 @@ export async function run(args: string[]): Promise<void> {
   if (days === 0) throw new Error('--days must be at least 1');
 
   const token = process.env.GITHUB_TOKEN || undefined;
-  const client = scanClient({ repo, base: apiBase(), token, cacheDir: values.cache ? CACHE_DIR : null });
+  const client = scanClient({ repo, base: apiBase(), token, cacheDir: values.cache ? CACHE_DIR : null, maxCalls: count(values['max-calls'], '--max-calls') });
   const input = await collect(client, {
     repo,
     days,
@@ -95,7 +97,8 @@ export async function run(args: string[]): Promise<void> {
 export function render(r: ScanResult): string {
   const t = r.totals;
   const lines = [
-    `${r.repo}, last ${r.window.days} days (${r.window.since.slice(0, 10)} to ${r.window.until.slice(0, 10)})`,
+    `${r.repo}, last ${r.window.days} days (${r.window.since.slice(0, 10)} to ${r.window.until.slice(0, 10)})` +
+      (r.window.oldestRunListed && r.window.oldestRunListed.slice(0, 10) > r.window.since.slice(0, 10) ? `, runs read back to ${r.window.oldestRunListed.slice(0, 10)} only` : ''),
     `${t.runsListed} completed runs read${t.runsReported > t.runsListed ? ` (GitHub counts ${t.runsReported} on the days listed)` : ''}, ${t.runsRerun} re-run (${t.runsRerunExamined} examined${t.approvalWaits > 0 ? `, ${t.approvalWaits} of them only waited for approval` : ''}), ` +
       `${t.flips} job flip(s) in ${t.runsWithFlips} run(s), ${duration(t.rerunMs)} lost to re-runs, ${t.runsFailedNotRerun} failed run(s) never re-run. ` +
       `${t.apiCalls} API call(s), ${t.cacheHits} from cache.`,
