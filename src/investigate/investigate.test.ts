@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { AgentRunner } from './agent.ts';
-import { investigate, parseReport, verificationRuns, weakening, whereOf } from './investigate.ts';
+import { investigate, riseP, parseReport, verificationRuns, weakening, whereOf } from './investigate.ts';
 import type { Repro, ReproResult } from './repro.ts';
 import { renderHandoff, renderPullRequest } from './render.ts';
 
@@ -287,16 +287,25 @@ test('unhandled errors are judged by rate: more often than the baseline is rejec
   assert.equal(accepted.outcome, 'fix-test');
 });
 
-test('another test whose fail rate rose by more than 10 points rejects the fix; a smaller rise does not', async () => {
-  const rose = sequenceRepro([{ failures: new Map([[TEST, 12], [OTHER, 2]]) }, { failures: new Map([[OTHER, 8]]) }]);
+test('another test whose fail rate rose significantly rejects the fix; sampling noise does not', async () => {
+  const rose = sequenceRepro([{ failures: new Map([[TEST, 12], [OTHER, 2]]) }, { failures: new Map([[OTHER, 15]]) }]);
   const rejected = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro: rose });
   assert.equal(rejected.outcome, 'handoff');
-  assert.match(rejected.attempts[0].reason, /fail more often than before: test\/a\.test\.ts :: lists orders \(2 of 50 before, 8 of 50 after\)/);
+  assert.match(rejected.attempts[0].reason, /fail more often than before: test\/a\.test\.ts :: lists orders \(2 of 50 before, 15 of 50 after\)/);
   assert.deepEqual(rejected.attempts[0].regressions, [OTHER]);
 
-  const drifted = sequenceRepro([{ failures: new Map([[TEST, 12], [OTHER, 2]]) }, { failures: new Map([[OTHER, 6]]) }]);
+  // 6 of 50 to 15 of 50 is an 18-point rise, but a sibling flake moves that much between samples (one-sided p about 0.024).
+  const drifted = sequenceRepro([{ failures: new Map([[TEST, 12], [OTHER, 6]]) }, { failures: new Map([[OTHER, 15]]) }]);
   const accepted = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro: drifted });
   assert.equal(accepted.outcome, 'fix-test');
+});
+
+test('riseP is the one-sided Fisher exact p-value', () => {
+  assert.ok(Math.abs(riseP(0, 1, 1, 1) - 0.5) < 1e-12);
+  assert.ok(Math.abs(riseP(1, 2, 2, 2) - 0.5) < 1e-12);
+  assert.ok(riseP(2, 50, 15, 50) < 0.01);
+  assert.ok(riseP(6, 50, 15, 50) > 0.01);
+  assert.ok(riseP(5, 50, 0, 50) > 0.999);
 });
 
 test('a fix whose verification runs crashed or timed out is rejected', async () => {

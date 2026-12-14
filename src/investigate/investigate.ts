@@ -205,8 +205,28 @@ interface Verdict {
   regressions: string[];
 }
 
-/** A fail rate that rose by more than this, in another test, counts as a regression. */
+/** A fail rate that rose by more than this, in another test, counts as a regression if the rise is also significant. */
 const REGRESSION_RISE = 0.1;
+/** One-sided Fisher exact p-value below which a rise is not noise. Two flaky tests in one file move a lot between 50-run samples. */
+const REGRESSION_ALPHA = 0.01;
+
+const logFactorials: number[] = [0];
+function logFactorial(n: number): number {
+  for (let i = logFactorials.length; i <= n; i++) logFactorials.push(logFactorials[i - 1] + Math.log(i));
+  return logFactorials[n];
+}
+
+/** P(at least `after` of the failures fall in the second sample), given both samples' totals: one-sided Fisher exact. */
+export function riseP(before: number, beforeRuns: number, after: number, afterRuns: number): number {
+  const failures = before + after;
+  const total = beforeRuns + afterRuns;
+  const logChoose = (n: number, k: number) => logFactorial(n) - logFactorial(k) - logFactorial(n - k);
+  let p = 0;
+  for (let k = after; k <= Math.min(failures, afterRuns); k++) {
+    p += Math.exp(logChoose(afterRuns, k) + logChoose(beforeRuns, failures - k) - logChoose(total, failures));
+  }
+  return Math.min(1, p);
+}
 
 function judge(testId: string, baseline: ReproResult, after: ReproResult, asked: number, required: string[]): Verdict {
   const targetFailures = after.failures.get(testId) ?? 0;
@@ -216,7 +236,12 @@ function judge(testId: string, baseline: ReproResult, after: ReproResult, asked:
   const newlyFailing = others.filter(([id]) => before(id) === 0).map(([id]) => id);
   // Rates compared by cross-multiplying, so no rounding decides a borderline case.
   const worse = others
-    .filter(([id, n]) => before(id) > 0 && (n * baseline.runs - before(id) * after.runs) > REGRESSION_RISE * after.runs * baseline.runs)
+    .filter(
+      ([id, n]) =>
+        before(id) > 0 &&
+        n * baseline.runs - before(id) * after.runs > REGRESSION_RISE * after.runs * baseline.runs &&
+        riseP(before(id), baseline.runs, n, after.runs) < REGRESSION_ALPHA,
+    )
     .map(([id]) => id);
   const verdict = (reason: string | null): Verdict => ({ reason, targetFailures, regressions: [...newlyFailing, ...worse] });
   const stopped = required.filter((id) => id !== testId && ranIn(id) < after.runs);
@@ -230,7 +255,8 @@ function judge(testId: string, baseline: ReproResult, after: ReproResult, asked:
     const rates = worse.map((id) => `${id} (${before(id)} of ${baseline.runs} before, ${after.failures.get(id)} of ${after.runs} after)`);
     return verdict(`tests fail more often than before: ${rates.join(', ')}`);
   }
-  if (after.unhandled * baseline.runs > baseline.unhandled * after.runs) {
+  const moreUnhandled = baseline.unhandled === 0 ? after.unhandled > 0 : riseP(baseline.unhandled, baseline.runs, after.unhandled, after.runs) < REGRESSION_ALPHA;
+  if (moreUnhandled) {
     return verdict(`the change introduced unhandled errors, in ${after.unhandled} of ${after.runs} runs (before: ${baseline.unhandled} of ${baseline.runs})`);
   }
   return verdict(null);
