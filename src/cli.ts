@@ -9,6 +9,7 @@ interface Command {
 
 const commands: Record<string, () => Promise<Command>> = {
   detect: () => import('./commands/detect.ts'),
+  investigate: () => import('./commands/investigate.ts'),
 };
 
 const [name, ...args] = process.argv.slice(2);

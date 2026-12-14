@@ -1,0 +1,61 @@
+import type { Investigation } from './investigate.ts';
+
+function minutes(ms: number): string {
+  return `${(ms / 60_000).toFixed(1)} min`;
+}
+
+export function renderPullRequest(inv: Investigation): string {
+  const fix = inv.attempts.find((a) => a.verified)!;
+  return `## Fix flaky test
+
+\`${inv.testId}\`
+
+**Before:** failed ${inv.repro.failures} of ${inv.repro.runs} runs of \`${inv.repro.command}\`.
+**After:** ${fix.reason}.
+
+**Cause:** ${fix.report?.cause || 'not stated by the agent'}
+
+**Change:** ${fix.report?.summary || 'see the diff'} (${inv.where === 'test' ? 'test code' : inv.where === 'product' ? 'product code' : 'test and product code'}: ${fix.changedFiles.join(', ')})
+
+${inv.patternReport ? `**Pattern report it started from:**\n\n${inv.patternReport}\n\n` : ''}Draft opened by flake-warden after ${inv.attempts.length} attempt(s), ${minutes(inv.durationMs)}, $${inv.costUsd.toFixed(2)}. A human reviews and merges it.
+`;
+}
+
+export function renderHandoff(inv: Investigation): string {
+  const last = [...inv.attempts].reverse().find((a) => a.report)?.report;
+  const lines = [
+    `## Needs a human: \`${inv.testId}\``,
+    '',
+    `flake-warden stopped: ${inv.handoffReason}.`,
+    '',
+    '### Reproduce',
+    '',
+    '```sh',
+    inv.repro.command,
+    '```',
+    '',
+    `Failed ${inv.repro.failures} of ${inv.repro.runs} runs, each with a new random test order.`,
+    '',
+    '### Pattern report',
+    '',
+    inv.patternReport?.trim() || 'Not available.',
+    '',
+    '### Attempts',
+    '',
+  ];
+  if (inv.attempts.length === 0) lines.push('None: the agent did not run.');
+  for (const a of inv.attempts) {
+    const changed = a.changedFiles.length ? a.changedFiles.join(', ') : 'nothing';
+    lines.push(`${a.index}. Changed ${changed}. ${a.report?.summary ? `${a.report.summary} ` : ''}Result: ${a.reason}.`);
+  }
+  lines.push('', '### Remaining hypotheses, most likely first', '');
+  if (last?.hypotheses.length) last.hypotheses.forEach((h, i) => lines.push(`${i + 1}. ${h.text}${h.files.length ? ` (${h.files.join(', ')})` : ''}`));
+  else lines.push('None given.');
+  if (last?.ruledOut.length) lines.push('', '### Ruled out', '', ...last.ruledOut.map((r) => `- ${r}`));
+  lines.push('', '### Failures', '');
+  if (inv.repro.samples.length === 0) lines.push('None captured.');
+  for (const f of inv.repro.samples) lines.push('```', f.message, ...f.stack, '```');
+  if (inv.patch) lines.push('', '### Last attempted change (not verified)', '', '```diff', inv.patch.trim(), '```');
+  lines.push('', `Spent ${minutes(inv.durationMs)} and $${inv.costUsd.toFixed(2)} over ${inv.attempts.length} attempt(s).`, '');
+  return lines.join('\n');
+}
