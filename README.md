@@ -45,6 +45,7 @@ Each command reads history from a census (`--history out/history.jsonl`) or from
 | `flake-warden mine` | Compares failed and passed runs of each flaky test and reports what separates them | observe |
 | `flake-warden investigate --test "<id>"` | Lets an agent fix one test, verified by re-runs, and opens a draft pull request, or hands it off on the test's issue | investigate |
 | `flake-warden scan owner/repo` | Previews re-run flips, the hours they cost and the tests behind them on any public repository, read-only, with nothing installed there | observe |
+| `flake-warden serve [--port N]` | Serves a page on 127.0.0.1 where you paste a public GitHub repository and get its scan preview | observe |
 
 Run `node src/cli.ts <command>` with no options to see its flags. `report` is a dry run unless given a token, and `quarantine` and `investigate` unless also given `--live`; a dry run writes every action as files under `out/github/`. `investigate` runs code the agent wrote, so run it in a disposable runner with no secrets, such as a CI job or a container.
 
@@ -63,6 +64,17 @@ open out/report.html
 ```
 
 ![The HTML report for a 50-run census of the demo suite](docs/report-screenshot.png)
+
+## Scan preview page
+
+`flake-warden serve` serves http://127.0.0.1:8792/. Paste `owner/repo` or a github.com URL, pick the days, and the page shows what `scan` finds: the hours lost to re-runs, the jobs that failed and then passed on a re-run, the tests that JUnit artifacts or job logs name, with where each was found and how sure that is, and every limit the scan hit. One scan runs at a time. Answers are cached in `out/scan-cache/`; tick "refresh (ignore cache)" to ask GitHub again.
+
+```sh
+GITHUB_TOKEN=... node src/cli.ts serve
+open http://127.0.0.1:8792/
+```
+
+A preview reads less than the CLI: 14 days by default and at most 30, 600 requests, 3000 runs, 150 re-run runs, 10 artifacts and 20 logs. The result page lists the caps it used. Without `GITHUB_TOKEN` only job flips are found.
 
 ## The demo suite
 

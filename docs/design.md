@@ -210,6 +210,12 @@ For a flipped job that no JUnit from the same job covers, scan reads the end of 
 
 On vite, seven of the Windows job's flips trace to one HMR test, found in the job logs. On airflow the flipped jobs' logs end with a lost EC2 spot instance, so scan names no test, which is the right answer. A gate job that only reports other jobs' results, such as airflow's "CI passed", still counts as a flip.
 
+### The preview server
+
+`serve` puts `scan` behind a page on 127.0.0.1, and the process holds the user's GitHub token, so the server trusts no request by default. It answers only requests whose Host is 127.0.0.1 or localhost on its own port, which defeats DNS rebinding. A scan starts only from a JSON POST whose Origin, if sent, is the server itself, so a plain form post from another site is refused. It sends no CORS headers, and every page carries a content security policy that allows only its own script. The token is cut out of every reply and log line before it leaves the process. Results are rendered on the server through the same escaping tag as the HTML report, links go only to github.com, and the page script polls for status and writes text, never markup. The CLI and the server call one function, `runScan`, so they cannot drift apart.
+
+An artifact is capped twice: the download by `--max-artifact-mb`, and what it inflates to at ten times that, because a small zip can expand without limit. The unzip runs in process and keeps only `.xml` files.
+
 ## Milestones
 
 | | Milestone | State |
@@ -221,3 +227,4 @@ On vite, seven of the Windows job's flips trace to one HMR test, found in the jo
 | M4 | Pattern miner and investigator agent, with fix or handoff | done |
 | M5 | Eval run on the demo suite, results published per cause | done, see [eval/results](../eval/results/README.md) |
 | M6 | `scan`: preview re-run flips and flaky test candidates on any public repository | done, run read-only on six public repositories |
+| M7 | `serve`: a local page that runs `scan` for a pasted repository URL | done, checked in a browser on vitejs/vite from the cache |
