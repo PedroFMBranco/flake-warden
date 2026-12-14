@@ -49,6 +49,18 @@ Run `node src/cli.ts <command>` with no options to see its flags. `report` is a 
 
 The level and the kill switch live in `.flaky/config.yml` in the target repository. The demo workflow in `.github/workflows/ci.yml` shows the setup: it uploads JUnit and run-order reports as `flake-warden-<attempt>-<job>` artifacts and runs `gate` after the tests.
 
+## HTML report
+
+`flake-warden report --html` also writes `<out>/report.html` next to `summary.md`, from the same history, in a dry run too. `npm run report:html` builds `out/report.html` from the census history: it mines every flaky test, picks up any `out/investigations/*/result.json`, and adds the eval table from `eval/results/results.json`. The page is one file with no scripts and no external requests, and it follows the system's light or dark setting.
+
+```sh
+npm run census -- --include-broken
+npm run report:html
+open out/report.html
+```
+
+![The HTML report for a 50-run census of the demo suite](docs/report-screenshot.png)
+
 ## The demo suite
 
 `demo/` is a small shop backend with 20 tests. Six fail some of the time because of real bugs, one bug per cause: a missing await, shared module state, test-order dependence, an unmocked clock, a stubbed network racing a timeout, and a race in product code. One more test fails every time; it is left out unless `DEMO_INCLUDE_PENDING=1` or `--include-broken` is set. `eval/manifest.json` is the answer key, and no name or comment in `demo/` gives a cause away (`npm run check:demo`).
