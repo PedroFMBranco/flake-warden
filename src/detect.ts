@@ -5,11 +5,13 @@ export interface DetectOptions {
   minFailures: number;
   /** Runs on the newest commit, all failed, before a test is called broken. */
   minBrokenRuns: number;
+  /** Runs on the newest commit, all failed, before a flaky test is called broken instead: more evidence than luck gives. */
+  minBrokenRunsOverFlaky: number;
   /** Only runs on this branch can make a test broken, so a red pull request doesn't. Unset: every run. */
   branch?: string;
 }
 
-export const DEFAULT_OPTIONS: DetectOptions = { minFailures: 2, minBrokenRuns: 2 };
+export const DEFAULT_OPTIONS: DetectOptions = { minFailures: 2, minBrokenRuns: 2, minBrokenRunsOverFlaky: 5 };
 
 export interface FlakyTest {
   testId: string;
@@ -68,12 +70,14 @@ export function detect(runs: Run[], options: DetectOptions = DEFAULT_OPTIONS): D
   const stable: string[] = [];
   const watching: string[] = [];
 
-  // Flaky is checked first: a flaky test that happens to fail every run on its newest commit keeps its evidence.
+  // A flaky test that happens to fail a couple of runs on its newest commit keeps its evidence. Only a long
+  // all-failed streak, which a flaky test rarely produces by luck, makes it broken.
   for (const [testId, results] of byTest) {
     const mixed = mixedResults(results);
     const failures = mixed.filter((r) => r.failed);
-    const brokenOn = brokenCommit(results, options);
-    if (failures.length >= options.minFailures) {
+    const brokenOn = brokenCommit(results, options.minBrokenRuns, options.branch);
+    const brokenOverFlaky = brokenOn !== null && brokenCommit(results, options.minBrokenRunsOverFlaky, options.branch) !== null;
+    if (failures.length >= options.minFailures && !brokenOverFlaky) {
       const lastFail = latest(failures)!;
       flaky.push({
         testId,
@@ -116,12 +120,12 @@ function latest(results: Result[]): Result | undefined {
   return results.reduce<Result | undefined>((best, r) => (!best || r.run.startedAt > best.run.startedAt ? r : best), undefined);
 }
 
-function brokenCommit(results: Result[], options: DetectOptions): string | null {
-  const onBranch = results.filter((r) => !options.branch || r.run.branch === undefined || r.run.branch === options.branch);
+function brokenCommit(results: Result[], minRuns: number, branch: string | undefined): string | null {
+  const onBranch = results.filter((r) => !branch || r.run.branch === undefined || r.run.branch === branch);
   if (onBranch.length === 0) return null;
   const newest = latest(onBranch)!.run.commit;
   const onNewest = onBranch.filter((r) => r.run.commit === newest);
-  return onNewest.length >= options.minBrokenRuns && onNewest.every((r) => r.failed) ? newest : null;
+  return onNewest.length >= minRuns && onNewest.every((r) => r.failed) ? newest : null;
 }
 
 function mixedResults(results: Result[]): Result[] {

@@ -32,12 +32,12 @@ The detector reads runs: one attempt of one CI job, with the commit it tested, i
 
 | Verdict | Rule |
 |---|---|
-| flaky | At least 2 failures on commits where the same test also passed. Failures on commits where it never passed don't count, because a later commit may have fixed a real bug. Checked first. |
-| broken | Not flaky, and every run on the test's newest commit on the default branch failed, with at least 2 runs. A red pull request alone never makes a test broken. |
+| flaky | At least 2 failures on commits where the same test also passed. Failures on commits where it never passed don't count, because a later commit may have fixed a real bug. |
+| broken | Every run on the test's newest commit on the default branch failed, with at least 2 runs, and the test is not flaky. A flaky test is broken instead when that newest commit has at least 5 runs, all failed. A red pull request alone never makes a test broken. |
 | watching | It failed, but neither rule holds yet: a lone failure, or failures that a later commit fixed. |
 | stable | It never failed. |
 
-Flaky wins over broken on purpose. A test that fails 30% of the time has about a 9% chance that its newest commit has exactly two runs and both failed. Checking broken first would throw away its flaky evidence. The cost is that a flaky test that later breaks for real stays listed as flaky until its old evidence leaves the window.
+Flaky wins over a short all-failed streak on purpose. A test that fails 30% of the time has about a 9% chance that its newest commit has exactly two runs and both failed, so 2 failed runs alone would throw away its flaky evidence. Five failed runs in a row happen to that test by luck about 0.2% of the time, so a flaky test whose newest commit has at least 5 runs, all failed, is broken (`--min-broken-runs-over-flaky`). A flaky test that breaks for real on a commit with fewer runs stays listed as flaky until that commit gets more runs or its old evidence leaves the window.
 
 A pull request run tests a merge of its head with the base branch, not the head commit itself. Two runs on the same head can test different merges, so the GitHub reader treats each pull request run as its own code. Only re-run attempts of that run count as the same code.
 

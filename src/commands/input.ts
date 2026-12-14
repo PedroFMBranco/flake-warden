@@ -13,10 +13,13 @@ export const historyOptions = {
   days: { type: 'string', default: '14' },
   'min-failures': { type: 'string', default: String(DEFAULT_OPTIONS.minFailures) },
   'min-broken-runs': { type: 'string', default: String(DEFAULT_OPTIONS.minBrokenRuns) },
+  'min-broken-runs-over-flaky': { type: 'string', default: String(DEFAULT_OPTIONS.minBrokenRunsOverFlaky) },
 } as const;
 
 export const historyUsage = `  --min-failures N      failures on mixed commits before a test is flaky (default ${DEFAULT_OPTIONS.minFailures})
-  --min-broken-runs N   all-failed runs on the newest commit before a test is broken (default ${DEFAULT_OPTIONS.minBrokenRuns})`;
+  --min-broken-runs N   all-failed runs on the newest commit before a test is broken (default ${DEFAULT_OPTIONS.minBrokenRuns})
+  --min-broken-runs-over-flaky N
+                        all-failed runs on the newest commit before a flaky test is broken instead (default ${DEFAULT_OPTIONS.minBrokenRunsOverFlaky})`;
 
 interface HistoryValues {
   history?: string;
@@ -24,6 +27,7 @@ interface HistoryValues {
   days: string;
   'min-failures': string;
   'min-broken-runs': string;
+  'min-broken-runs-over-flaky': string;
 }
 
 export async function loadRuns(values: HistoryValues): Promise<{ runs: Run[]; branch?: string }> {
@@ -43,6 +47,7 @@ export async function loadDetection(values: HistoryValues): Promise<{ runs: Run[
   const detection = detect(runs, {
     minFailures: Number(values['min-failures']),
     minBrokenRuns: Number(values['min-broken-runs']),
+    minBrokenRunsOverFlaky: Number(values['min-broken-runs-over-flaky']),
     ...(branch ? { branch } : {}),
   });
   return { runs, detection };

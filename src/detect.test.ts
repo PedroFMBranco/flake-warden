@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { detect } from './detect.ts';
+import { DEFAULT_OPTIONS, detect } from './detect.ts';
 import type { Outcome, Run } from './observation.ts';
 
 let clock = 0;
@@ -119,7 +119,7 @@ test('a test that fails every run of a pull request commit is not broken when th
     { ...run('pr-1', { t: 'failed' }), branch: 'feature' },
     { ...run('pr-1', { t: 'failed' }), branch: 'feature' },
   ];
-  assert.deepEqual(ids(detect(runs, { minFailures: 2, minBrokenRuns: 2, branch: 'main' })), { flaky: [], broken: [], stable: [], watching: ['t'] });
+  assert.deepEqual(ids(detect(runs, { ...DEFAULT_OPTIONS, branch: 'main' })), { flaky: [], broken: [], stable: [], watching: ['t'] });
   assert.deepEqual(ids(detect(runs)).broken, ['t'], 'without a branch every run counts');
 });
 
@@ -133,4 +133,12 @@ test('a flaky test whose newest commit happened to fail twice stays flaky', () =
     run('b', { t: 'failed' }),
   ]);
   assert.deepEqual(ids(d), { flaky: ['t'], broken: [], stable: [], watching: [] });
+});
+
+test('a flaky test whose newest commit failed five runs in a row is broken, not flaky', () => {
+  const flakyPast = [run('a', { t: 'failed' }), run('a', { t: 'passed' }), run('a', { t: 'failed' }), run('a', { t: 'passed' })];
+  const d = detect([...flakyPast, ...Array.from({ length: 5 }, () => run('b', { t: 'failed' }))]);
+  assert.deepEqual(ids(d), { flaky: [], broken: ['t'], stable: [], watching: [] });
+  assert.deepEqual([d.broken[0].commit, d.broken[0].runs], ['b', 5]);
+  assert.deepEqual(ids(detect([...flakyPast, ...Array.from({ length: 4 }, () => run('b', { t: 'failed' }))])).flaky, ['t'], 'four is not enough');
 });
