@@ -13,7 +13,7 @@ import type { ApiJob, ApiRun } from './types.ts';
 const BASE = 'https://api.test';
 const TOKEN = 'ghp_test_token_value';
 const NOW = new Date('2026-01-15T00:00:00Z');
-const LIST = (day: string, page = 1) => `${BASE}/repos/o/r/actions/runs?status=completed&created=${day}&per_page=100&page=${page}`;
+const LIST = (day: string, page = 1) => `${BASE}/repos/o/r/actions/runs?status=completed&created=${day}&exclude_pull_requests=true&per_page=100&page=${page}`;
 const TODAY = '2026-01-15';
 const JOBS = (run: number, attempt: number) => `${BASE}/repos/o/r/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100&page=1`;
 
@@ -85,7 +85,7 @@ test('runs are listed one day per query, and a day past the 1000-run cap is note
   const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn }), options());
   assert.equal(input.window.since, '2026-01-01T00:00:00.000Z');
   assert.deepEqual([input.runs.length, input.runsInWindow, input.runs.at(-1)!.created_at], [1002, 1502, '2026-01-01T08:00:00Z']);
-  assert.ok(!fake.requests.some((r) => r.url.includes('2026-01-14&per_page=100&page=11')), 'never asks for page 11');
+  assert.ok(!fake.requests.some((r) => r.url.includes('2026-01-14&exclude_pull_requests=true&per_page=100&page=11')), 'never asks for page 11');
   assert.equal(fake.requests.length, 15 + 9, 'one request for each of 15 days, and 9 more pages for the busy one');
   assert.deepEqual(input.notes, [
     'run list cap: the API lists at most 1000 runs for one query, and these days had more, so only the newest 1000 of each were read: 2026-01-14 (1500)',
@@ -132,7 +132,7 @@ test('a second scan is served from the cache, and the cache holds no token or au
   try {
     const log = '2026-01-10T10:09:00.0000000Z FAILED tests/test_api.py::test_health - assert 503 == 200\n';
     const routes: Record<string, Route> = {
-      [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+      [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [{ ...run(1, 2), repository: { full_name: 'o/r' }, pull_requests: [] }] }),
       ...flippedRun(1),
       [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
       [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log-11'),
@@ -152,6 +152,7 @@ test('a second scan is served from the cache, and the cache holds no token or au
     for (const file of files) {
       const text = readFileSync(join(cacheDir, 'o', 'r', file), 'utf8');
       assert.ok(!text.includes(TOKEN) && !/authorization/i.test(text), `${file} holds no credentials`);
+      assert.ok(!text.includes('full_name'), `${file} holds only the fields scan reads`);
     }
   } finally {
     rmSync(cacheDir, { recursive: true, force: true });

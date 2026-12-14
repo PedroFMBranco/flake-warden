@@ -77,11 +77,11 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
   for (const day of daysBack(since, options.now)) {
     if (listStopped || input.runs.length >= options.maxRuns) break;
     for (let page = 1; page <= API_LIST_CAP / PAGE; page++) {
-      const path = `/repos/${repo}/actions/runs?status=completed&created=${day}&per_page=${PAGE}&page=${page}`;
+      const path = `/repos/${repo}/actions/runs?status=completed&created=${day}&exclude_pull_requests=true&per_page=${PAGE}&page=${page}`;
       // The run list is the one request a scan cannot do without, so its errors are not swallowed.
       let body: { total_count: number; workflow_runs: ApiRun[] };
       try {
-        body = await client.json(path);
+        body = await client.json<typeof body>(path, (b) => ({ total_count: b.total_count, workflow_runs: b.workflow_runs.map(pickRun) }));
       } catch (error) {
         if (!(error instanceof RateLimitStop)) throw error;
         listStopped = true;
@@ -94,7 +94,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
       for (const r of body.workflow_runs) {
         if (seen.has(r.id) || input.runs.length >= options.maxRuns) continue;
         seen.add(r.id);
-        input.runs.push(pickRun(r));
+        input.runs.push(r);
       }
       if (body.workflow_runs.length < PAGE || input.runs.length >= options.maxRuns) break;
     }
@@ -126,11 +126,13 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     let skippedForCap = 0;
     let expired = 0;
     for (const a of flipped) {
-      const listing = await get(`artifacts of run ${a.run.id}`, () => client.json<{ artifacts: ApiArtifact[] }>(`/repos/${repo}/actions/runs/${a.run.id}/artifacts?per_page=${PAGE}`));
+      const listing = await get(`artifacts of run ${a.run.id}`, () =>
+        client.json<{ artifacts: ApiArtifact[] }>(`/repos/${repo}/actions/runs/${a.run.id}/artifacts?per_page=${PAGE}`, (b) => ({ artifacts: b.artifacts.map(pickArtifact) })),
+      );
       if (!listing) continue;
       const testResults = listing.artifacts.filter(isTestResults);
       expired += testResults.filter((t) => t.expired).length;
-      const usable = testResults.filter((t) => !t.expired).map(pickArtifact);
+      const usable = testResults.filter((t) => !t.expired);
       input.artifacts[String(a.run.id)] = usable;
       for (const artifact of usable) {
         if (artifact.size_in_bytes > options.maxArtifactBytes) {
@@ -197,8 +199,11 @@ function daysBack(since: Date, now: Date): string[] {
 async function attemptJobs(client: ScanClient, repo: string, runId: number, attempt: number): Promise<ApiJob[]> {
   const jobs: ApiJob[] = [];
   for (let page = 1; page <= MAX_JOB_PAGES; page++) {
-    const body = await client.json<{ total_count: number; jobs: ApiJob[] }>(`/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=${PAGE}&page=${page}`);
-    jobs.push(...body.jobs.map(pickJob));
+    const body = await client.json<{ total_count: number; jobs: ApiJob[] }>(`/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=${PAGE}&page=${page}`, (b) => ({
+      total_count: b.total_count,
+      jobs: b.jobs.map(pickJob),
+    }));
+    jobs.push(...body.jobs);
     if (body.jobs.length < PAGE || jobs.length >= body.total_count) break;
   }
   return jobs;

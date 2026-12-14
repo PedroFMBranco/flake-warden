@@ -28,7 +28,8 @@ export interface ClientOptions {
 }
 
 export interface ScanClient {
-  json<T>(path: string): Promise<T>;
+  /** `keep` cuts the body to the fields read before it is cached; a busy repository's run list is megabytes a page. */
+  json<T>(path: string, keep?: (body: T) => T): Promise<T>;
   /** Follows the redirect these endpoints answer with and returns the body, turned into text by `toText`. */
   download(path: string, toText: (body: Buffer) => string, limit: { maxBytes: number; keep: 'tail' | 'refuse' }): Promise<string>;
   usage: { apiCalls: number; cacheHits: number };
@@ -97,8 +98,8 @@ export function scanClient(options: ClientOptions): ScanClient {
   return {
     usage,
     stopped: () => stop,
-    async json<T>(path: string): Promise<T> {
-      return JSON.parse(await cached(path, async () => (await ok(await request(path, 'follow'), path)).text())) as T;
+    async json<T>(path: string, keep: (body: T) => T = (body) => body): Promise<T> {
+      return JSON.parse(await cached(path, async () => JSON.stringify(keep(await (await ok(await request(path, 'follow'), path)).json())))) as T;
     },
     async download(path, toText, limit) {
       return cached(path, async () => {
