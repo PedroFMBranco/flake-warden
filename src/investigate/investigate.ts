@@ -198,27 +198,38 @@ export function whereOf(files: string[]): Where {
 const RUNNER_CONFIG = /(^|\/)((vite|vitest|jest)\.(config|workspace)\.[cm]?[jt]s|vitest\.workspace(\.json)?)$/;
 const RUNNER_CONFIG_LABEL = 'changes test runner config';
 
-// Added lines in test files. Loosened assertions are not on this list: no pattern tells them apart from a
-// real fix, so the pull request asks the reviewer to read the assertion diff instead.
-const WEAKENING: [RegExp, string][] = [
-  [/\.(skip|only|todo|fails)\b/, 'skips or narrows tests'],
+// Test helpers live outside test files, and a catch there swallows test failures just as well.
+const TEST_HELPER_PATH = /(^|\/)(test|tests|__tests__|spec|fixtures|helpers?)\//;
+
+// Loosened assertions are not on these lists: no pattern tells them apart from a real fix, so the pull request
+// asks the reviewer to read the assertion diff instead.
+const WEAKENING_ANYWHERE: [RegExp, string][] = [
   [/\b(retry|repeats)\s*[:(]/, 'adds retries'],
+  [/\bvi\.setConfig\b/, RUNNER_CONFIG_LABEL],
+];
+const WEAKENING_IN_TESTS: [RegExp, string][] = [
+  [/\.(skip|only|todo|fails)\b/, 'skips or narrows tests'],
   [/\b(testTimeout|hookTimeout)\b|\{\s*timeout\s*:/, 'raises a timeout'],
   [/\}\s*,\s*\d[\d_]{2,}\s*\)/, 'raises a timeout'],
-  [/\bcatch\b/, 'wraps test code in try/catch'],
+  // A line that closes a test callback and passes anything as the third argument: `}, 9e9)`, `}, TIMEOUT);`.
+  [/^\s*\}\s*,\s*[^)\s][^)]*\)\s*;?\s*$/, 'raises a timeout'],
 ];
+const CATCH: [RegExp, string] = [/\bcatch\b/, 'wraps test code in try/catch'];
 
 export function weakening(patch: string): string[] {
   const found = new Set<string>();
   let inTestFile = false;
+  let inTestCode = false;
   for (const line of patch.split('\n')) {
     const header = line.match(/^diff --git a\/(.+) b\/(.+)$/);
     if (header) {
       if (RUNNER_CONFIG.test(header[1]) || RUNNER_CONFIG.test(header[2])) found.add(RUNNER_CONFIG_LABEL);
       inTestFile = TEST_PATH.test(header[2]);
+      inTestCode = inTestFile || TEST_HELPER_PATH.test(header[2]);
     } else if (line.startsWith('+') && !line.startsWith('+++ ')) {
-      if (/\bvi\.setConfig\b/.test(line)) found.add(RUNNER_CONFIG_LABEL);
-      if (inTestFile) for (const [pattern, label] of WEAKENING) if (pattern.test(line)) found.add(label);
+      const added = line.slice(1);
+      const rules = [...WEAKENING_ANYWHERE, ...(inTestFile ? WEAKENING_IN_TESTS : []), ...(inTestCode ? [CATCH] : [])];
+      for (const [pattern, label] of rules) if (pattern.test(added)) found.add(label);
     }
   }
   return [...found];

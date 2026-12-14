@@ -283,6 +283,18 @@ test('weakening rejects runner config changes anywhere, inline timeouts and try/
   assert.deepEqual(weakening(diff('src/client.ts', '} catch (error) {', '}, 30_000)')), []);
 });
 
+test('weakening rejects any third argument that closes a test, retries anywhere, and catch in tests and their helpers', () => {
+  const diff = (path: string, ...added: string[]) => [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, ...added.map((l) => `+${l}`)].join('\n');
+  for (const line of ['}, 9e9)', '  }, 5 * 60_000);', '}, TIMEOUT)']) assert.deepEqual(weakening(diff('test/a.test.ts', line)), ['raises a timeout'], line);
+  assert.deepEqual(weakening(diff('test/a.test.ts', 'it("x", async () => {', '  await save();', '});')), []);
+  assert.deepEqual(weakening(diff('src/client.ts', 'const response = await fetch(url, { retry: 3 });')), ['adds retries']);
+  assert.deepEqual(weakening(diff('src/vitest.setup.ts', 'export default { repeats: 2 };')), ['adds retries']);
+  for (const path of ['test/helpers/db.ts', 'spec/support.ts', 'src/fixtures/orders.ts', 'packages/api/helper/wait.ts']) {
+    assert.deepEqual(weakening(diff(path, '} catch {}')), ['wraps test code in try/catch'], path);
+  }
+  assert.deepEqual(weakening(diff('src/orders.ts', 'try { await save(); } catch (error) { log(error); }')), []);
+});
+
 test('an agent turn of unknown cost leaves the total unknown instead of counting it as free', async () => {
   const agent: AgentRunner = { run: async () => ({ text: '', sessionId: '', costUsd: null, deniedTools: [], error: 'claude hit the time cap of 15 min' }) };
   const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent, repro: fakeRepro(testFixed) });
