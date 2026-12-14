@@ -1,5 +1,5 @@
 // Runs the investigator end to end on the demo suite without the model: a scripted agent applies each fix that
-// an earlier eval accepted. The real workspace, repro runs, verification, confirm step and dry-run publish run.
+// an earlier eval accepted. The real workspace, repro runs, verification, fresh-copy confirmation and dry-run publish run.
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -12,7 +12,6 @@ import type { AgentRunner } from '../src/investigate/agent.ts';
 import { investigate } from '../src/investigate/investigate.ts';
 import { publishInvestigation } from '../src/investigate/publish.ts';
 import { vitestRepro } from '../src/investigate/repro.ts';
-import { createWorkspace } from '../src/investigate/workspace.ts';
 import { testIdOf } from '../src/observation.ts';
 import { dryRunWriter } from '../src/sinks/github.ts';
 
@@ -50,23 +49,12 @@ for (const t of manifest.planted) {
   const patch = readFileSync(patchFor(t.cause), 'utf8');
   const inv = await investigate({ repoDir: root, testId, hide: HIDE, runs: 50, maxAttempts: 1, agent: replay(patch), repro });
   const expected = t.fixIn === 'test' ? 'fix-test' : 'fix-product';
-  let line = `${t.cause.padEnd(17)} ${inv.outcome} (${inv.where}), baseline ${inv.repro.failures}/${inv.repro.runs}, verified on ${inv.repro.verifyRuns}: ${inv.attempts[0]?.reason ?? inv.handoffReason}`;
-  if (inv.outcome !== expected || inv.where !== t.fixIn) {
+  const line = `${t.cause.padEnd(17)} ${inv.outcome} (${inv.where}), baseline ${inv.repro.failures}/${inv.repro.runs}, verified on ${inv.repro.verifyRuns}: ${inv.attempts[0]?.reason ?? inv.handoffReason}`;
+  const verified = inv.attempts.find((a) => a.verified);
+  if (inv.outcome !== expected || inv.where !== t.fixIn || !verified || verified.confirmRuns !== inv.repro.verifyRuns) {
     failures.push(`${t.cause}: expected ${expected} (${t.fixIn})`);
     console.log(line);
     continue;
-  }
-
-  // The eval's confirm step: the patch applies to a fresh workspace, which has no .git, and keeps passing.
-  const ws = createWorkspace(root, HIDE);
-  try {
-    execFileSync('git', ['apply'], { cwd: ws.dir, input: inv.patch! });
-    const confirm = await repro.run(inv.file, 50, ws.dir);
-    const failed = (confirm.failures.get(testId) ?? 0) + confirm.crashed;
-    line += `; confirm ${confirm.runs - failed}/${confirm.runs + confirm.crashed}`;
-    if (failed > 0) failures.push(`${t.cause}: failed ${failed} confirm runs`);
-  } finally {
-    ws.dispose();
   }
 
   const out = mkdtempSync(join(tmpdir(), 'flake-warden-smoke-'));

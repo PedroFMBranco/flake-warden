@@ -20,7 +20,12 @@ export interface Attempt {
   verified: boolean;
   reason: string;
   changedFiles: string[];
+  /** Target failures and completed runs in the agent's workspace. */
   targetFailures: number | null;
+  verifyRuns: number | null;
+  /** Target failures and completed runs in a fresh copy with only the patch applied, after the workspace passed. */
+  confirmFailures: number | null;
+  confirmRuns: number | null;
   regressions: string[];
   /** Null when the agent turn ended without reporting its cost, for example on a timeout. */
   costUsd: number | null;
@@ -161,13 +166,32 @@ async function run(options: InvestigateOptions, ws: Workspace, file: string, sta
     const verdict = judge(testId, baseline, after, verifyRuns, required);
     attempt.targetFailures = verdict.targetFailures;
     attempt.regressions = verdict.regressions;
-    if (verdict.reason === null) {
+    attempt.verifyRuns = after.runs;
+    if (verdict.reason !== null) {
+      attempt.reason = verdict.reason;
+      prompt = feedback(attempt.reason);
+      continue;
+    }
+
+    // The agent's workspace may hold state the patch does not carry, such as edits to node_modules or ignored
+    // files, so the fix counts only when the patch alone, applied to a fresh copy, passes the same runs.
+    const confirmed = await inFreshCopy(options, patch, (dir) => options.repro.run(file, verifyRuns, dir));
+    if ('error' in confirmed) {
+      attempt.reason = `the change does not apply to a fresh copy of the repository: ${confirmed.error}`;
+      prompt = feedback(attempt.reason);
+      continue;
+    }
+    const confirm = judge(testId, baseline, confirmed.value, verifyRuns, required);
+    attempt.confirmRuns = confirmed.value.runs;
+    attempt.confirmFailures = confirm.targetFailures;
+    attempt.regressions = [...new Set([...verdict.regressions, ...confirm.regressions])];
+    if (confirm.reason === null) {
       attempt.verified = true;
-      attempt.reason = `passed ${after.runs} of ${after.runs} runs (before: failed ${baseFailures} of ${baseline.runs})`;
+      attempt.reason = `passed ${after.runs} of ${after.runs} runs, then ${confirmed.value.runs} of ${confirmed.value.runs} in a fresh copy (before: failed ${baseFailures} of ${baseline.runs})`;
       const where = whereOf(changedFiles);
       return result(where === 'test' ? 'fix-test' : 'fix-product', where, '', patch);
     }
-    attempt.reason = verdict.reason;
+    attempt.reason = `passed ${after.runs} of ${after.runs} runs in the workspace, but not in a fresh copy with only the patch applied: ${confirm.reason}`;
     prompt = feedback(attempt.reason);
   }
   const last = attempts.at(-1);
@@ -212,6 +236,20 @@ function judge(testId: string, baseline: ReproResult, after: ReproResult, asked:
   return verdict(null);
 }
 
+async function inFreshCopy<T>(options: InvestigateOptions, patch: string, use: (dir: string) => Promise<T>): Promise<{ value: T } | { error: string }> {
+  const fresh = createWorkspace(options.repoDir, options.hide);
+  try {
+    try {
+      fresh.apply(patch);
+    } catch (error) {
+      return { error: (error as Error).message };
+    }
+    return { value: await use(fresh.dir) };
+  } finally {
+    fresh.dispose();
+  }
+}
+
 function lastPatch(ws: Workspace): string | null {
   try {
     return ws.diff().patch || null;
@@ -221,7 +259,7 @@ function lastPatch(ws: Workspace): string | null {
 }
 
 function blankAttempt(index: number, turn: AgentTurn, report: AgentReport | null): Attempt {
-  return { index, verified: false, reason: '', changedFiles: [], targetFailures: null, regressions: [], costUsd: turn.costUsd, deniedTools: turn.deniedTools, report };
+  return { index, verified: false, reason: '', changedFiles: [], targetFailures: null, verifyRuns: null, confirmFailures: null, confirmRuns: null, regressions: [], costUsd: turn.costUsd, deniedTools: turn.deniedTools, report };
 }
 
 const TEST_PATH = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/;

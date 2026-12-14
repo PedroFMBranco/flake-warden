@@ -37,7 +37,7 @@ function investigation(over: Partial<Investigation>): Investigation {
     where: 'test',
     handoffReason: '',
     attempts: [
-      { index: 1, verified: true, reason: 'passed 50 of 50 runs', changedFiles: ['test/a.test.ts'], targetFailures: 0, regressions: [], costUsd: 0.2, deniedTools: [], report: null },
+      { index: 1, verified: true, reason: 'passed 50 of 50 runs', changedFiles: ['test/a.test.ts'], targetFailures: 0, verifyRuns: 50, confirmFailures: 0, confirmRuns: 50, regressions: [], costUsd: 0.2, deniedTools: [], report: null },
     ],
     patch: fixPatch(),
     costUsd: 0.2,

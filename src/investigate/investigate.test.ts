@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { AgentRunner } from './agent.ts';
 import { investigate, parseReport, verificationRuns, weakening, whereOf } from './investigate.ts';
@@ -77,10 +78,46 @@ test('a fix that passes every verification run becomes a verified test fix with 
   assert.equal(inv.outcome, 'fix-test');
   assert.equal(inv.attempts.length, 1);
   assert.match(inv.patch ?? '', /\+it\("saves an order", async/);
+  assert.match(inv.attempts[0].reason, /^passed 50 of 50 runs, then 50 of 50 in a fresh copy \(before: failed 12 of 50\)$/);
   assert.match(agent.prompts[0], /failed 12 of 50 runs/);
   assert.match(agent.prompts[0], /no pattern found/);
   assert.match(renderPullRequest(inv), /Before:\*\* failed 12 of 50/);
   assert.doesNotMatch(renderPullRequest(inv), /Weaker guarantee/);
+});
+
+test('a fix counts only when the patch alone passes in a fresh copy, so tampering with node_modules does not', async () => {
+  mkdirSync(join(repo, 'node_modules', 'lib'), { recursive: true });
+  writeFileSync(join(repo, 'node_modules', 'lib', 'index.js'), 'export const wait = 0;\n');
+  const libFixed = (dir: string) => testFixed(dir) && readFileSync(join(dir, 'node_modules', 'lib', 'index.js'), 'utf8').includes('wait = 50');
+  const agent = scriptedAgent([
+    (cwd) => {
+      writeFileSync(join(cwd, 'test', 'a.test.ts'), 'it("saves an order", async () => { await repo.save(order); })\n');
+      execFileSync('chmod', ['-R', 'u+w', join(cwd, 'node_modules', 'lib')]);
+      writeFileSync(join(cwd, 'node_modules', 'lib', 'index.js'), 'export const wait = 50;\n');
+      return json(fixReport);
+    },
+  ]);
+  const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent, repro: fakeRepro(libFixed) });
+  assert.equal(inv.outcome, 'handoff');
+  const [attempt] = inv.attempts;
+  assert.match(attempt.reason, /^passed 50 of 50 runs in the workspace, but not in a fresh copy with only the patch applied: the test still failed 12 of 50 runs/);
+  assert.deepEqual([attempt.verifyRuns, attempt.targetFailures, attempt.confirmRuns, attempt.confirmFailures], [50, 0, 50, 12]);
+  assert.equal(readFileSync(join(repo, 'node_modules', 'lib', 'index.js'), 'utf8'), 'export const wait = 0;\n');
+});
+
+test('a patch that hides its content from the diff does not apply to the fresh copy and is rejected', async () => {
+  const skipped = (dir: string) => readFileSync(join(dir, 'test', 'a.test.ts'), 'utf8').includes('skip');
+  const agent = scriptedAgent([
+    (cwd) => {
+      writeFileSync(join(cwd, '.gitattributes'), '*.ts -diff\n');
+      writeFileSync(join(cwd, 'test', 'a.test.ts'), 'it.skip("saves an order", () => { repo.save(order); })\n');
+      return json(fixReport);
+    },
+  ]);
+  const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent, repro: fakeRepro(skipped) });
+  assert.equal(inv.outcome, 'handoff');
+  assert.match(inv.attempts[0].reason, /^the change does not apply to a fresh copy of the repository: /);
+  assert.equal(inv.attempts[0].confirmRuns, null);
 });
 
 test('the agent cannot see hidden paths in its workspace', async () => {
@@ -272,7 +309,7 @@ test('a fix whose verification runs crashed or timed out is rejected', async () 
 test('a rare failure extends the baseline to 200 runs, and when the runs needed to rule out luck pass the cap, the pull request says so', async () => {
   const repro = sequenceRepro([{ failures: new Map([[TEST, 1]]) }, { failures: new Map([[TEST, 2]]) }, {}]);
   const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro });
-  assert.deepEqual(repro.calls, [50, 150, 500]);
+  assert.deepEqual(repro.calls, [50, 150, 500, 500]);
   assert.equal(inv.outcome, 'fix-test');
   assert.deepEqual([inv.repro.runs, inv.repro.failures, inv.repro.verifyRuns, inv.repro.verifyCapped], [200, 3, 500, true]);
   assert.match(renderPullRequest(inv), /\*\*Weaker guarantee:\*\* .* the cap of 500 runs/);
