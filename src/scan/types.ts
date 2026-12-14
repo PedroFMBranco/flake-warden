@@ -62,7 +62,7 @@ export interface ScanInput {
 }
 
 export type Confidence = 'high' | 'medium' | 'low';
-export type Runner = 'vitest' | 'jest-vitest' | 'pytest' | 'go' | 'maven';
+export type Runner = 'vitest' | 'jest' | 'jest-vitest' | 'pytest' | 'go' | 'maven';
 export type TestSource = 'junit' | `log:${Runner}`;
 
 /** How an occurrence ties a test to a flip. */
