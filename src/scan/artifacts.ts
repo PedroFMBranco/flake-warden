@@ -18,8 +18,15 @@ export interface Attribution {
   artifact: ApiArtifact;
   attempt: number | null;
   attemptFrom: 'artifact-name' | 'upload-time' | 'unknown';
-  /** The one job that was running when the artifact was uploaded, if only one was. */
+  /** The job the artifact came from: the one whose name holds every word of the artifact's name, else the one job running when it was uploaded. */
   job: string | null;
+}
+
+// Words that say "test results" rather than which job: what is left is usually the matrix values.
+const GENERIC = /^(?:test|tests|testresults|test-results|test_results|results?|junit|junit-results|reports?|test-reports?|surefire|surefire-reports|xunit|xml|artifacts?|attempt[-_.]?\d+)$/;
+
+function words(name: string): string[] {
+  return name.toLowerCase().split(/[^a-z0-9._-]+/).filter((w) => w && !GENERIC.test(w));
 }
 
 export function attribute(artifact: ApiArtifact, analysis: RunAnalysis): Attribution {
@@ -33,21 +40,34 @@ export function attribute(artifact: ApiArtifact, analysis: RunAnalysis): Attribu
         Date.parse(e.job.started_at) <= uploaded &&
         uploaded <= Date.parse(e.job.completed_at),
     );
-  const onlyJob = (attempt: number | null) => {
+  // A matrix runs many jobs at once, so the upload time rarely names the job; the matrix values in the name do.
+  const ownWords = words(artifact.name);
+  const byName = ownWords.length === 0 ? [] : [...analysis.executions.keys()].filter((job) => {
+    const jobWords = new Set(words(job));
+    return ownWords.every((w) => jobWords.has(w));
+  });
+  const job = (attempt: number | null) => {
+    if (byName.length === 1) return byName[0];
     const names = new Set(running(attempt).map((e) => e.job.name));
     return names.size === 1 ? [...names][0] : null;
   };
 
   for (const pattern of ATTEMPT_IN_NAME) {
     const n = Number(artifact.name.match(pattern)?.[1]);
-    if (n >= 1 && n <= analysis.run.run_attempt) return { artifact, attempt: n, attemptFrom: 'artifact-name', job: onlyJob(n) };
+    if (n >= 1 && n <= analysis.run.run_attempt) return { artifact, attempt: n, attemptFrom: 'artifact-name', job: job(n) };
   }
   const attempts = new Set(running(null).map((e) => e.attempt));
   if (attempts.size === 1) {
     const [attempt] = attempts;
-    return { artifact, attempt, attemptFrom: 'upload-time', job: onlyJob(attempt) };
+    return { artifact, attempt, attemptFrom: 'upload-time', job: job(attempt) };
   }
-  return { artifact, attempt: null, attemptFrom: 'unknown', job: null };
+  return { artifact, attempt: null, attemptFrom: 'unknown', job: byName.length === 1 ? byName[0] : null };
+}
+
+/** Whether an artifact can show a flip: it came from a flipped job, or from an unknown job, in an attempt between that job's failure and its pass. */
+export function showsFlip(a: Attribution, analysis: RunAnalysis): boolean {
+  if (a.attempt === null) return false;
+  return analysis.flips.some((f) => (a.job === null || a.job === f.job) && a.attempt! >= f.failed.attempt && a.attempt! <= f.passed.attempt);
 }
 
 interface Result {
