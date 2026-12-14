@@ -79,4 +79,5 @@ test('the check note lists new failures first and marks every known one', () => 
   ]);
   assert.match(note, /5 failed test\(s\), 4 blocking/);
   assert.match(checkNote([], d, []), /No test failed/);
+  assert.match(checkNote(['dead'], d, [{ test: 'dead', reason: 'r', added: '2026-01-01' }]), /does not block\. It is broken now, so take it out of the quarantine/);
 });

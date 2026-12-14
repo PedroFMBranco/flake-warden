@@ -218,7 +218,8 @@ export function checkNote(
     new: () => 'new failure: look at this one',
     broken: (id) => `broken${linkOf(id) ? ` (${linkOf(id)})` : ''}: it fails every run on its newest commit`,
     flaky: (id) => `known flaky${linkOf(id) ? ` (${linkOf(id)})` : ''}`,
-    quarantined: (id) => `quarantined${linkOf(id) ? ` (${linkOf(id)})` : ''}: reported, does not block`,
+    quarantined: (id) =>
+      `quarantined${linkOf(id) ? ` (${linkOf(id)})` : ''}: reported, does not block${broken.has(id) ? '. It is broken now, so take it out of the quarantine' : ''}`,
   };
 
   const sorted = failed.toSorted((a, b) => NOTE_ORDER.indexOf(kindOf(a)) - NOTE_ORDER.indexOf(kindOf(b)));
