@@ -41,7 +41,10 @@ for (const t of manifest.planted) {
   console.log(
     `${t.cause.padEnd(18)} ${`${report.failures}/${report.runs}`.padStart(6)}  ${expected.padEnd(22)} ${found(report).padEnd(22)} ${pText(topP(report)).padStart(7)}  ${ok ? 'ok' : 'MISS'}`,
   );
-  for (const s of report.strongest) console.log(`    ${s.kind.padEnd(22)} p=${pText(s.pValue).padEnd(8)} raw=${pText(s.rawPValue).padEnd(8)} ${s.detail}`);
+  for (const s of report.strongest) {
+    const mark = report.signals.includes(s) ? 'reported' : '        ';
+    console.log(`    ${mark} ${s.kind.padEnd(22)} p=${pText(s.pValue).padEnd(8)} raw=${pText(s.rawPValue).padEnd(8)} ${s.detail}`);
+  }
 }
 
 const planted = new Set(manifest.planted.map((t) => testIdOf(t.file, t.name)));
