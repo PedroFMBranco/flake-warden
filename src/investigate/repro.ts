@@ -6,6 +6,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseJUnit } from '../junit.ts';
 import { testIdOf, type Failure } from '../observation.ts';
+import { scrubbedEnv } from './workspace.ts';
 
 export const DEFAULT_TEST_COMMAND = 'npx vitest run {file} --sequence.shuffle --sequence.seed={seed} --reporter=junit --outputFile.junit={junit}';
 
@@ -27,7 +28,11 @@ export interface Repro {
   command(file: string): string;
 }
 
-export function vitestRepro(template = DEFAULT_TEST_COMMAND, concurrency = Math.max(1, Math.floor(availableParallelism() / 2))): Repro {
+export interface ReproOptions {
+  concurrency?: number;
+}
+
+export function vitestRepro(template = DEFAULT_TEST_COMMAND, { concurrency = Math.max(1, Math.floor(availableParallelism() / 2)) }: ReproOptions = {}): Repro {
   return {
     command: (file) => template.replace('{file}', file).replace(' --sequence.seed={seed}', '').replace(/ --reporter=junit.*$/, ''),
     async run(file, runs, cwd) {
@@ -81,7 +86,7 @@ export function vitestRepro(template = DEFAULT_TEST_COMMAND, concurrency = Math.
 
 function sh(command: string, cwd: string): Promise<void> {
   return new Promise((resolve) => {
-    const child = spawn('sh', ['-c', command], { cwd, stdio: 'ignore' });
+    const child = spawn('sh', ['-c', command], { cwd, env: scrubbedEnv(process.env), stdio: 'ignore' });
     child.on('close', () => resolve());
   });
 }

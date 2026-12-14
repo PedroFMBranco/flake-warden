@@ -2,6 +2,7 @@
 // drops every code-running tool except the test runner; there is no web tool and no MCP server.
 
 import { spawn } from 'node:child_process';
+import { scrubbedEnv } from './workspace.ts';
 
 export interface AgentTurn {
   text: string;
@@ -44,7 +45,7 @@ export function claudeAgent(options: ClaudeOptions): AgentRunner {
         ...(resume ? ['--resume', resume] : []),
       ];
       return new Promise((resolve) => {
-        const child = spawn('claude', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn('claude', args, { cwd, env: scrubbedEnv(process.env, ['ANTHROPIC_API_KEY']), stdio: ['ignore', 'pipe', 'pipe'] });
         let out = '';
         let err = '';
         child.stdout.on('data', (d) => (out += d));
