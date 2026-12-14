@@ -1,8 +1,11 @@
-/** A GitHub owner/repo pair that is safe to put in an API path and in a cache folder name. */
+declare const parsed: unique symbol;
+
+/** A GitHub owner/repo pair that is safe to put in an API path and in a cache folder name. Only parseRepo makes one. */
 export interface RepoRef {
   owner: string;
   name: string;
   full: string;
+  readonly [parsed]: true;
 }
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -31,5 +34,5 @@ export function parseRepo(input: string): RepoRef {
   if (!owner || !name || !OWNER.test(owner) || !NAME.test(name) || name === '.' || name === '..') {
     throw new Error(`not a GitHub owner/repo: ${input}`);
   }
-  return { owner, name, full: `${owner}/${name}` };
+  return { owner, name, full: `${owner}/${name}` } as RepoRef;
 }

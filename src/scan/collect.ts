@@ -22,6 +22,17 @@ export interface CollectOptions {
   logs: boolean;
   maxLogs: number;
   maxLogBytes: number;
+  /** Called after each request or cached answer. A returned promise is awaited, so a caller can let other work run. */
+  onProgress?: (progress: ScanProgress) => void | Promise<void>;
+}
+
+export type ScanPhase = 'listing runs' | 'reading jobs' | 'downloading artifacts' | 'reading logs';
+
+export interface ScanProgress {
+  phase: ScanPhase;
+  apiCalls: number;
+  cacheHits: number;
+  runsListed: number;
 }
 
 export const DEFAULTS = {
@@ -62,6 +73,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     usage: client.usage,
   };
   const notes = input.notes;
+  const report = async (phase: ScanPhase) => options.onProgress?.({ phase, ...client.usage, runsListed: input.runs.length });
 
   // One item that cannot be fetched or read, such as an expired log or a bad zip, becomes a note, and the stages
   // go on with what they have. After a rate-limit stop only cached answers come back.
@@ -95,6 +107,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
         break;
       }
       listedAny = true;
+      await report('listing runs');
       if (page === 1) {
         input.runsReported += body.total_count;
         if (body.total_count > API_LIST_CAP) cappedDays.push(`${day} (${body.total_count >= TOTAL_COUNT_CAP ? `${TOTAL_COUNT_CAP} or more` : body.total_count})`);
@@ -129,6 +142,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
       const jobs = await get(`jobs of run ${run.id} attempt ${attempt}`, () => attemptJobs(client, repo, run.id, attempt));
       if (!jobs) break;
       input.jobs[`${run.id}/${attempt}`] = jobs;
+      await report('reading jobs');
       if (jobs.length === 0) {
         const found = await get(`attempt ${attempt} of run ${run.id}`, () =>
           client.json<{ conclusion: string | null }>(`/repos/${repo}/actions/runs/${run.id}/attempts/${attempt}`, (b) => ({ conclusion: b.conclusion })),
@@ -153,6 +167,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
       const listing = await get(`artifacts of run ${a.run.id}`, () =>
         client.json<{ artifacts: ApiArtifact[] }>(`/repos/${repo}/actions/runs/${a.run.id}/artifacts?per_page=${PAGE}`, (b) => ({ artifacts: b.artifacts.map(pickArtifact) })),
       );
+      await report('downloading artifacts');
       if (!listing) continue;
       const testResults = listing.artifacts.filter(isTestResults);
       expired += testResults.filter((t) => t.expired).length;
@@ -178,6 +193,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
       const files = await get(`artifact "${artifact.name}" on run ${run.id}`, () =>
         client.download(`/repos/${repo}/actions/artifacts/${artifact.id}/zip`, (zip) => xmlFiles(zip, options.maxArtifactBytes * INFLATE_RATIO), { maxBytes: options.maxArtifactBytes, keep: 'refuse' }),
       );
+      await report('downloading artifacts');
       if (files) input.artifactFiles[String(artifact.id)] = JSON.parse(files);
     }
     if (skippedForCap > 0) notes.push(`--max-downloads: ${skippedForCap} more test-results artifact(s) were not downloaded after ${options.maxDownloads}`);
@@ -205,6 +221,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
         const log = await get(`log of job ${flip.failed.job.id} (run ${a.run.id})`, () =>
           client.download(`/repos/${repo}/actions/jobs/${flip.failed.job.id}/logs`, (body) => body.toString('utf8'), { maxBytes: options.maxLogBytes, keep: 'tail' }),
         );
+        await report('reading logs');
         if (log === undefined) continue;
         input.logs[String(flip.failed.job.id)] = log;
         // A tail cut mid-character decodes to a few more bytes than it had.

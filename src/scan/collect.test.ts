@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { analyse } from './analyze.ts';
 import { scanClient } from './client.ts';
-import { collect, DEFAULTS, type CollectOptions } from './collect.ts';
+import { collect, DEFAULTS, type CollectOptions, type ScanProgress } from './collect.ts';
 import { parseRepo } from './repo.ts';
 import type { ApiJob, ApiRun } from './types.ts';
 
@@ -154,6 +154,38 @@ test('a second scan is served from the cache, and the cache holds no token or au
       assert.ok(!text.includes(TOKEN) && !/authorization/i.test(text), `${file} holds no credentials`);
       assert.ok(!text.includes('full_name'), `${file} holds only the fields scan reads`);
     }
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('progress names each stage in order with running counts, and a cached scan says how old its answers are', async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'fw-cache-'));
+  try {
+    const routes: Record<string, Route> = {
+      [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+      ...flippedRun(1),
+      [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
+      [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log-11'),
+      'https://blob.test/log-11': () => new Response('FAILED tests/test_api.py::test_health\n'),
+    };
+    const scan = async () => {
+      const seen: ScanProgress[] = [];
+      const client = scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir, fetch: fakeFetch(routes).fn });
+      await collect(client, options({ onProgress: (p) => void seen.push(p) }));
+      return { seen, client };
+    };
+    const first = await scan();
+    assert.deepEqual([...new Set(first.seen.map((p) => p.phase))], ['listing runs', 'reading jobs', 'downloading artifacts', 'reading logs']);
+    assert.deepEqual(first.seen.map((p) => p.apiCalls), Array.from({ length: 19 }, (_, i) => i + 1), 'one report per request, counting up');
+    assert.deepEqual(first.seen.at(-1), { phase: 'reading logs', apiCalls: 19, cacheHits: 0, runsListed: 1 });
+    assert.equal(first.client.cachedSince(), null);
+
+    const before = Date.now();
+    const second = await scan();
+    assert.deepEqual(second.seen.at(-1), { phase: 'reading logs', apiCalls: 0, cacheHits: 19, runsListed: 1 });
+    const since = Date.parse(second.client.cachedSince() ?? '');
+    assert.ok(since <= before && before - since < 60_000, 'the age of the oldest cached answer used');
   } finally {
     rmSync(cacheDir, { recursive: true, force: true });
   }
