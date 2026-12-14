@@ -5,7 +5,7 @@ import { UsageError } from '../cli-error.ts';
 import { localFile } from '../config.ts';
 import { DEFAULT_OPTIONS, detect, type Detection } from '../detect.ts';
 import type { Run } from '../observation.ts';
-import { readHistory, runsFromHistory } from '../sources/census.ts';
+import { readHistory, runsFromHistory, type HistoryRecord } from '../sources/census.ts';
 import { defaultBranch, githubApi, readRepoFile, runsFromGitHub } from '../sources/github.ts';
 import type { WriteTarget } from './writer.ts';
 
@@ -54,8 +54,12 @@ export async function repoFiles(values: { history?: string; github?: string; 're
   return (path) => readRepoFile(api, remote.repo, path, branch);
 }
 
-export async function loadRuns(values: HistoryValues): Promise<{ runs: Run[]; branch?: string }> {
-  if (values.history) return { runs: runsFromHistory(readHistory(readFileSync(values.history, 'utf8'))) };
+/** `records` is the raw census history, which keeps the run order that `runs` drops. */
+export async function loadRuns(values: HistoryValues): Promise<{ runs: Run[]; records?: HistoryRecord[]; branch?: string }> {
+  if (values.history) {
+    const records = readHistory(readFileSync(values.history, 'utf8'));
+    return { runs: runsFromHistory(records), records };
+  }
   if (values.github) {
     const api = githubApi(tokenOrThrow());
     const since = new Date(Date.now() - Number(values.days) * 86_400_000);
@@ -64,13 +68,13 @@ export async function loadRuns(values: HistoryValues): Promise<{ runs: Run[]; br
   throw new UsageError();
 }
 
-export async function loadDetection(values: HistoryValues): Promise<{ runs: Run[]; detection: Detection }> {
-  const { runs, branch } = await loadRuns(values);
+export async function loadDetection(values: HistoryValues): Promise<{ runs: Run[]; records?: HistoryRecord[]; detection: Detection }> {
+  const { runs, records, branch } = await loadRuns(values);
   const detection = detect(runs, {
     minFailures: Number(values['min-failures']),
     minBrokenRuns: Number(values['min-broken-runs']),
     minBrokenRunsOverFlaky: Number(values['min-broken-runs-over-flaky']),
     ...(branch ? { branch } : {}),
   });
-  return { runs, detection };
+  return { runs, ...(records ? { records } : {}), detection };
 }

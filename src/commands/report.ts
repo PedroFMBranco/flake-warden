@@ -1,10 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONFIG_PATH, configFrom, mayWrite } from '../config.ts';
 import type { Detection } from '../detect.ts';
 import { historyByTest } from '../history.ts';
-import { issueDrafts, weeklySummary } from '../report.ts';
+import { reportInput } from '../html/load.ts';
+import { renderHtmlReport } from '../html/report.ts';
+import { issueDrafts, parseMarker, testKey, weeklySummary } from '../report.ts';
+import type { Issue } from '../sinks/github.ts';
+import { CENSUS_COMMIT } from '../sources/census.ts';
 import { syncIssues } from '../sync.ts';
 import { historyOptions, historyUsage, loadDetection, repoFiles } from './input.ts';
 import { writeTarget, writerFor, writerOptions, writerUsage } from './writer.ts';
@@ -12,20 +16,23 @@ import { writeTarget, writerFor, writerOptions, writerUsage } from './writer.ts'
 export const summary = 'open or update one issue per flaky or broken test, and write the summary';
 
 export const usage = `usage:
-  flake-warden report --history out/history.jsonl [--dry-run]
-  GITHUB_TOKEN=... flake-warden report --github owner/repo [--days 14]
+  flake-warden report --history out/history.jsonl [--dry-run] [--html]
+  GITHUB_TOKEN=... flake-warden report --github owner/repo [--days 14] [--html]
 
 Writes <out>/summary.md, and <out>/detection.json for the next report's --previous.
+With --html it also writes <out>/report.html.
 .flaky/config.yml is read from the default branch of the repository it writes to, or of the --github
 repository; only a dry run on --history reads it from --repo-dir.
 
 options:
   --previous FILE       detection.json from an earlier report, for newly and no-longer flaky tests
+  --html                also write <out>/report.html: one self-contained page, with patterns mined when the
+                        history has run order and results from <out>/investigations/
 ${writerUsage}
 ${historyUsage}`;
 
 export async function run(args: string[]): Promise<void> {
-  const { values } = parseArgs({ args, options: { ...historyOptions, ...writerOptions, previous: { type: 'string' } } });
+  const { values } = parseArgs({ args, options: { ...historyOptions, ...writerOptions, previous: { type: 'string' }, html: { type: 'boolean', default: false } } });
   const target = writeTarget({ ...values, repo: values.repo ?? values.github });
   const files = await repoFiles(values, target);
   const decision = mayWrite(configFrom(await files(CONFIG_PATH)), 'report', 'observe');
@@ -34,7 +41,7 @@ export async function run(args: string[]): Promise<void> {
     return;
   }
 
-  const { runs, detection } = await loadDetection(values);
+  const { runs, records, detection } = await loadDetection(values);
   const previous = values.previous && existsSync(values.previous) ? (JSON.parse(readFileSync(values.previous, 'utf8')) as Detection) : undefined;
   const writer = writerFor(target, values.out);
 
@@ -47,4 +54,31 @@ export async function run(args: string[]): Promise<void> {
   writeFileSync(summaryFile, weeklySummary(detection, previous));
   writeFileSync(join(values.out, 'detection.json'), JSON.stringify(detection, null, 2) + '\n');
   console.log(`summary: ${summaryFile}`);
+
+  if (values.html) {
+    const htmlFile = join(values.out, 'report.html');
+    const newest = runs.toSorted((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0]?.commit;
+    const input = reportInput({
+      repo: values.github ?? values.repo ?? basename(resolve(values['repo-dir'])),
+      runs,
+      detection,
+      ...(records ? { records } : {}),
+      outDir: values.out,
+      issues: issuesByTest(detection, [...result.created, ...result.updated, ...result.unchanged]),
+      ...(newest && newest !== CENSUS_COMMIT ? { commit: newest.slice(0, 12) } : {}),
+      generatedAt: new Date().toISOString(),
+    });
+    writeFileSync(htmlFile, renderHtmlReport(input));
+    console.log(`html: ${htmlFile}`);
+  }
+}
+
+function issuesByTest(detection: Detection, issues: Issue[]): Record<string, { number: number; url: string }> {
+  const byKey = new Map(issues.map((i) => [parseMarker(i.body)?.key, i]));
+  const result: Record<string, { number: number; url: string }> = {};
+  for (const { testId } of [...detection.flaky, ...detection.broken]) {
+    const issue = byKey.get(testKey(testId));
+    if (issue) result[testId] = { number: issue.number, url: issue.url };
+  }
+  return result;
 }

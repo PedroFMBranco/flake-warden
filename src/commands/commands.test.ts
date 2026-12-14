@@ -53,7 +53,7 @@ function fw(args: string[]): { status: number | null; stdout: string; stderr: st
 
 test('report with the kill switch off writes nothing and says so', () => {
   const w = workspace('report-off', 'enabled: false\n');
-  const r = fw(['report', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out]);
+  const r = fw(['report', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--html']);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /switched off .* report wrote nothing/);
   assert.equal(existsSync(w.out), false);
@@ -69,6 +69,20 @@ test('report opens one issue per flaky and broken test, and a second report adds
   assert.match(second.stdout, /0 created, 0 updated, 2 unchanged/);
   assert.deepEqual(readdirSync(join(w.out, 'github')).sort(), ['actions.jsonl', 'issue-1.md', 'issue-2.md']);
   assert.match(readFileSync(join(w.out, 'summary.md'), 'utf8'), /## No longer flaky\n\nNone since the previous report\./);
+});
+
+test('report --html writes report.html next to summary.md in a dry run, with patterns and issue numbers', () => {
+  const w = workspace('report-html');
+  const r = fw(['report', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--html']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /no GITHUB_TOKEN, so this is a dry run/);
+  assert.ok(existsSync(join(w.out, 'summary.md')));
+  const page = readFileSync(join(w.out, 'report.html'), 'utf8');
+  assert.ok(page.startsWith('<!doctype html>'));
+  assert.match(page, /<details class="row" data-test="a\.test\.ts :: wobbles">/);
+  assert.match(page, /<li data-test="a\.test\.ts :: always red">/);
+  assert.match(page, /wobbles failed 10 of 30 runs\./, 'the miner ran on the census history');
+  assert.match(page, /issue <span>#\d+<\/span>/, 'a dry-run issue is named but not linked');
 });
 
 test('quarantine refuses below level quarantine, and does nothing when switched off', () => {

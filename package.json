@@ -18,7 +18,8 @@
     "smoke:investigate": "node scripts/smoke-investigate.ts",
     "typecheck": "tsc --noEmit",
     "fw": "node src/cli.ts",
-    "eval": "node scripts/eval.ts"
+    "eval": "node scripts/eval.ts",
+    "report:html": "node scripts/report-html.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
