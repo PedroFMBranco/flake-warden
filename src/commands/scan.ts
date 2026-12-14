@@ -1,6 +1,5 @@
 import { parseArgs } from 'node:util';
 import { UsageError } from '../cli-error.ts';
-import { hours } from '../format.ts';
 import { analyse } from '../scan/analyze.ts';
 import { scanClient } from '../scan/client.ts';
 import { collect, DEFAULTS } from '../scan/collect.ts';
@@ -15,7 +14,8 @@ export const usage = `usage:
 
 Reads the repository's GitHub Actions history and reports jobs that failed and then passed on a re-run of
 the same run, the hours those re-runs cost, and, where JUnit artifacts or job logs show it, the tests behind
-them. It only reads. GITHUB_TOKEN is optional but raises the rate limit from 60 to 5000 requests an hour.
+them. It only reads. GITHUB_TOKEN is optional, but without it GitHub allows 60 requests an hour and no
+artifact or log downloads, so only job-level flips are found.
 
 options:
   --days N              window, counted back from now (default ${DEFAULTS.days})
@@ -33,6 +33,11 @@ options:
 const CACHE_DIR = 'out/scan-cache';
 const TOP_JOBS = 10;
 const TOP_TESTS = 15;
+
+// Most re-runs cost minutes, which "0.0 h" would hide.
+function duration(ms: number): string {
+  return ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`;
+}
 
 function count(value: string, flag: string): number {
   const n = Number(value);
@@ -72,14 +77,17 @@ export async function run(args: string[]): Promise<void> {
     now: new Date(),
     maxRuns: count(values['max-runs'], '--max-runs'),
     maxReruns: count(values['max-reruns'], '--max-reruns'),
-    artifacts: values.artifacts,
+    // Without a token GitHub answers 401 for artifact downloads and 403 for job logs, even on public repositories.
+    artifacts: values.artifacts && token !== undefined,
     maxDownloads: count(values['max-downloads'], '--max-downloads'),
     maxArtifactBytes: count(values['max-artifact-mb'], '--max-artifact-mb') * 1024 * 1024,
-    logs: values.logs,
+    logs: values.logs && token !== undefined,
     maxLogs: count(values['max-logs'], '--max-logs'),
     maxLogBytes: count(values['max-log-mb'], '--max-log-mb') * 1024 * 1024,
   });
-  if (!token) input.notes.unshift('no GITHUB_TOKEN: GitHub allows 60 unauthenticated requests an hour, so the scan stops early');
+  if (!token) {
+    input.notes.unshift('no GITHUB_TOKEN: GitHub allows 60 unauthenticated requests an hour and refuses artifact and log downloads, so the scan stops early and finds no test names');
+  }
   const result = analyse(input);
   console.log(values.json ? JSON.stringify(result, null, 2) : render(result));
 }
@@ -89,7 +97,7 @@ export function render(r: ScanResult): string {
   const lines = [
     `${r.repo}, last ${r.window.days} days (${r.window.since.slice(0, 10)} to ${r.window.until.slice(0, 10)})`,
     `${t.runsListed} of ${t.runsInWindow} completed runs read, ${t.runsRerun} re-run (${t.runsRerunExamined} examined), ` +
-      `${t.flips} job flip(s) in ${t.runsWithFlips} run(s), ${hours(t.rerunMs)} lost to re-runs, ${t.runsFailedNotRerun} failed run(s) never re-run. ` +
+      `${t.flips} job flip(s) in ${t.runsWithFlips} run(s), ${duration(t.rerunMs)} lost to re-runs, ${t.runsFailedNotRerun} failed run(s) never re-run. ` +
       `${t.apiCalls} API call(s), ${t.cacheHits} from cache.`,
   ];
 
@@ -97,7 +105,7 @@ export function render(r: ScanResult): string {
   if (r.jobs.length === 0) lines.push('  none: no job failed and then ran again in the runs examined');
   for (const j of r.jobs.slice(0, TOP_JOBS)) {
     const last = j.lastFlipAt ? `, last ${j.lastFlipAt.slice(0, 10)}` : '';
-    lines.push(`  ${hours(j.rerunMs).padStart(7)}  ${j.workflow} / ${j.job}`);
+    lines.push(`  ${duration(j.rerunMs).padStart(7)}  ${j.workflow} / ${j.job}`);
     lines.push(`           ${j.flips} flip(s) in ${j.rerunRuns} re-run run(s)${last}${j.flipLinks[0] ? `, e.g. ${j.flipLinks[0].failedJobUrl ?? j.flipLinks[0].runUrl}` : ''}`);
   }
 

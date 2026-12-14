@@ -16,7 +16,7 @@ const result: ScanResult = {
       rerunRuns: 5,
       failedExecutions: 4,
       flips: 3,
-      rerunMs: 3_600_000,
+      rerunMs: 1_500_000,
       lastFlipAt: '2026-01-12T10:00:00Z',
       flipLinks: [{ runId: 9, runUrl: 'https://github.com/o/r/actions/runs/9', headSha: 'abc', failedAttempt: 1, failedJobUrl: 'https://github.com/o/r/actions/runs/9/job/91', passedAttempt: 2, passedJobUrl: null, failedAt: '2026-01-12T10:00:00Z' }],
     },
@@ -43,5 +43,6 @@ test('the terminal summary gives totals, then jobs by hours lost, then test cand
   assert.ok(at('CI / test (windows)') < at('flaky test candidates'));
   assert.ok(at('[log:pytest, medium]  tests/test_api.py::test_health') > at('flaky test candidates'));
   assert.ok(at('notes') < at('- run list cap: example'));
+  assert.match(lines[at('CI / test (windows)')], /^\s+25 min  CI \/ test \(windows\)$/);
   assert.match(lines[at('CI / test (windows)') + 1], /3 flip\(s\) in 5 re-run run\(s\), last 2026-01-12, e\.g\. https:\/\/github\.com\/o\/r\/actions\/runs\/9\/job\/91/);
 });
