@@ -49,8 +49,6 @@ export function renderHtmlReport(input: HtmlReportInput): string {
   return page(reportView(input))[RAW];
 }
 
-// ---- Data shaping: everything the page says, as plain values. ----
-
 interface Link {
   label: string;
   href: string | null;
@@ -252,7 +250,7 @@ function span(from: string, to: string): string {
 const ms = (x: number) => (x >= 60_000 ? `${Number((x / 60_000).toFixed(1))} min` : x >= 1_000 ? `${Number((x / 1_000).toFixed(1))} s` : `${Number(x.toFixed(1))} ms`);
 const pValue = (x: number) => (x < 0.001 ? x.toExponential(1) : x.toFixed(3));
 
-// ---- Markup. Every interpolated string is escaped; only Html fragments built by `html` pass through. ----
+// Every interpolated string is escaped; only Html fragments built by `html` pass through.
 
 const RAW = Symbol('html');
 interface Html {

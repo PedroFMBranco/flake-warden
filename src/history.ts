@@ -1,4 +1,4 @@
-// Per-test facts the Detection leaves out: how often a test ran, and when it first and last failed.
+// Per-test facts the Detection leaves out: how often a test ran, when it first and last failed, and its results over time.
 
 import type { Run } from './observation.ts';
 
