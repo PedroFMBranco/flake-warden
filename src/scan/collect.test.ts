@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { analyse } from './analyze.ts';
+import { scanClient } from './client.ts';
+import { collect, DEFAULTS, type CollectOptions } from './collect.ts';
+import { parseRepo } from './repo.ts';
+import type { ApiJob, ApiRun } from './types.ts';
+
+const BASE = 'https://api.test';
+const TOKEN = 'ghp_test_token_value';
+const NOW = new Date('2026-01-15T00:00:00Z');
+const LIST = (page: number) => `${BASE}/repos/o/r/actions/runs?status=completed&created=>=2026-01-01&per_page=100&page=${page}`;
+const JOBS = (run: number, attempt: number) => `${BASE}/repos/o/r/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100&page=1`;
+
+type Route = Response | (() => Response);
+
+// A fetch that answers from a route table, counts the rate limit down, and records the headers of every request.
+function fakeFetch(routes: Record<string, Route>, rate = { remaining: 4000, limit: 5000 }) {
+  const requests: { url: string; headers: Record<string, string> }[] = [];
+  const fn = (async (url: string, init?: RequestInit) => {
+    requests.push({ url, headers: { ...(init?.headers as Record<string, string>) } });
+    const route = routes[url];
+    if (!route) return new Response(`no route for ${url}`, { status: 404 });
+    const response = typeof route === 'function' ? route() : route.clone();
+    if (url.startsWith(BASE)) {
+      rate.remaining--;
+      response.headers.set('x-ratelimit-remaining', String(rate.remaining));
+      response.headers.set('x-ratelimit-limit', String(rate.limit));
+      response.headers.set('x-ratelimit-reset', '1768435200');
+    }
+    return response;
+  }) as typeof fetch;
+  return { fn, requests };
+}
+
+const json = (body: unknown) => () => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+const redirect = (location: string) => () => new Response(null, { status: 302, headers: { location } });
+
+function run(id: number, attempts: number, created = '2026-01-10T10:00:00Z'): ApiRun {
+  return { id, name: 'CI', path: '.github/workflows/ci.yml', run_attempt: attempts, conclusion: 'success', event: 'push', head_sha: `sha${id}`, head_branch: 'main', html_url: `https://github.com/o/r/actions/runs/${id}`, created_at: created };
+}
+
+function job(id: number, attempt: number, conclusion: string, start: string, end: string): ApiJob {
+  return { id, name: 'test', run_attempt: attempt, conclusion, started_at: `2026-01-10T${start}:00Z`, completed_at: `2026-01-10T${end}:00Z`, html_url: `https://github.com/o/r/actions/runs/1/job/${id}` };
+}
+
+function flippedRun(id: number): Record<string, Route> {
+  return {
+    [JOBS(id, 1)]: json({ total_count: 1, jobs: [job(id * 10 + 1, 1, 'failure', '10:00', '10:10')] }),
+    [JOBS(id, 2)]: json({ total_count: 1, jobs: [job(id * 10 + 2, 2, 'success', '10:20', '10:30')] }),
+  };
+}
+
+function options(extra: Partial<CollectOptions> = {}): CollectOptions {
+  return { ...DEFAULTS, repo: parseRepo('o/r'), days: 14, now: NOW, artifacts: true, logs: true, ...extra };
+}
+
+function zip(files: Record<string, string>): Buffer {
+  const dir = mkdtempSync(join(tmpdir(), 'fw-scan-'));
+  try {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(join(dir, 'src', path, '..'), { recursive: true });
+      writeFileSync(join(dir, 'src', path), text);
+    }
+    execFileSync('zip', ['-q', '-r', '../a.zip', '.'], { cwd: join(dir, 'src') });
+    return readFileSync(join(dir, 'a.zip'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('the 1000-run list cap is noted with the oldest run it reached', async () => {
+  const routes: Record<string, Route> = {};
+  for (let page = 1; page <= 10; page++) {
+    const runs = Array.from({ length: 100 }, (_, i) => run(page * 1000 + i, 1, `2026-01-${String(14 - page).padStart(2, '0')}T00:00:00Z`));
+    routes[LIST(page)] = json({ total_count: 2500, workflow_runs: runs });
+  }
+  const fake = fakeFetch(routes);
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn }), options());
+  assert.equal(input.runs.length, 1000);
+  assert.equal(input.usage.apiCalls, 10, 'never asks for page 11');
+  assert.deepEqual(input.notes, [
+    'run list cap: the API lists at most 1000 runs for one query and the window holds 2500, so only the newest 1000 were read, back to 2026-01-04T00:00:00Z; use fewer --days to cover the whole window',
+  ]);
+});
+
+test('a rate limit down to its reserve stops cleanly with a partial result and a note', async () => {
+  const routes: Record<string, Route> = {
+    [LIST(1)]: json({ total_count: 3, workflow_runs: [run(1, 2), run(2, 2), run(3, 2)] }),
+    ...flippedRun(1),
+    ...flippedRun(2),
+    ...flippedRun(3),
+  };
+  // Three requests take it from 103 to the reserve of 100: the list and both attempts of run 1.
+  const fake = fakeFetch(routes, { remaining: 103, limit: 5000 });
+  const client = scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn });
+  const input = await collect(client, options({ artifacts: false, logs: false }));
+  assert.equal(fake.requests.length, 3);
+  const result = analyse(input);
+  assert.deepEqual([result.totals.runsRerun, result.totals.runsRerunExamined, result.totals.flips], [3, 1, 1]);
+  assert.match(result.notes.at(-1)!, /^rate limit reached: rate limit down to 100 of 5000 requests after 3 calls .*Partial result: 3 runs listed, 1 of 3 re-run runs examined/);
+});
+
+test('a 403 rate-limit refusal also stops cleanly', async () => {
+  const routes: Record<string, Route> = {
+    [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    [JOBS(1, 1)]: () => new Response('API rate limit exceeded', { status: 403, headers: { 'retry-after': '60' } }),
+  };
+  const fake = fakeFetch(routes);
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: fake.fn }), options());
+  assert.equal(input.runs.length, 1);
+  assert.match(input.notes.at(-1)!, /^rate limit reached: GitHub refused a request for its rate limit after 2 calls/);
+});
+
+test('a second scan is served from the cache, and the cache holds no token or auth header', async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'fw-cache-'));
+  try {
+    const log = '2026-01-10T10:09:00.0000000Z FAILED tests/test_api.py::test_health - assert 503 == 200\n';
+    const routes: Record<string, Route> = {
+      [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+      ...flippedRun(1),
+      [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
+      [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log-11'),
+      'https://blob.test/log-11': () => new Response(log),
+    };
+    const first = fakeFetch(routes);
+    const scan = (f: typeof fetch) => collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir, fetch: f }), options());
+    const a = await scan(first.fn);
+    assert.equal(a.usage.apiCalls, 5);
+    const second = fakeFetch(routes);
+    const b = await scan(second.fn);
+    assert.deepEqual([b.usage.apiCalls, b.usage.cacheHits, second.requests.length], [0, 5, 0]);
+    assert.deepEqual(analyse({ ...b, usage: a.usage }), analyse(a));
+
+    const files = readdirSync(join(cacheDir, 'o', 'r'));
+    assert.equal(files.length, 5);
+    for (const file of files) {
+      const text = readFileSync(join(cacheDir, 'o', 'r', file), 'utf8');
+      assert.ok(!text.includes(TOKEN) && !/authorization/i.test(text), `${file} holds no credentials`);
+    }
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('the token goes to the API only, never to the redirect target, and a long log keeps its tail', async () => {
+  const log = `${'x'.repeat(5000)}\n2026-01-10T10:09:00.0000000Z --- FAIL: TestServer (5.01s)\n`;
+  const routes: Record<string, Route> = {
+    [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    ...flippedRun(1),
+    [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
+    [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log-11'),
+    'https://blob.test/log-11': () => new Response(log),
+  };
+  const fake = fakeFetch(routes);
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn }), options({ maxLogBytes: 100 }));
+  for (const r of fake.requests) {
+    const auth = Object.entries(r.headers).find(([k]) => k.toLowerCase() === 'authorization')?.[1];
+    assert.equal(auth, r.url.startsWith(BASE) ? `Bearer ${TOKEN}` : undefined, r.url);
+  }
+  assert.equal(input.logs['11'].length, 100);
+  assert.ok(input.notes.includes('1 job log(s) were longer than 0.0 MB; only their end was read, so a failure printed earlier is missed'));
+  assert.deepEqual(analyse(input).tests.map((t) => [t.test, t.source]), [['TestServer', 'log:go']]);
+});
+
+test('artifacts: test results are downloaded within the size and count caps, others are left alone', async () => {
+  const xml = (outcome: string) => `<testsuite><testcase classname="tests.test_api" name="test_health">${outcome}</testcase></testsuite>`;
+  const artifacts = [
+    { id: 501, name: 'junit-attempt-1', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:09:00Z' },
+    { id: 502, name: 'junit-attempt-2', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:29:00Z' },
+    { id: 503, name: 'test-results-huge', size_in_bytes: 50_000_000, expired: false, created_at: '2026-01-10T10:29:00Z' },
+    { id: 504, name: 'coverage', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:29:00Z' },
+    { id: 505, name: 'junit-old', size_in_bytes: 900, expired: true, created_at: '2026-01-10T10:29:00Z' },
+  ];
+  const routes: Record<string, Route> = {
+    [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    ...flippedRun(1),
+    [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: artifacts.length, artifacts }),
+    [`${BASE}/repos/o/r/actions/artifacts/501/zip`]: redirect('https://blob.test/501'),
+    [`${BASE}/repos/o/r/actions/artifacts/502/zip`]: redirect('https://blob.test/502'),
+    'https://blob.test/501': () => new Response(new Uint8Array(zip({ 'junit.xml': xml('<failure message="503"/>'), 'trace.bin': 'x' }))),
+    'https://blob.test/502': () => new Response(new Uint8Array(zip({ 'reports/junit.xml': xml('') }))),
+  };
+  const fake = fakeFetch(routes);
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn }), options());
+  assert.deepEqual(Object.keys(input.artifactFiles), ['501', '502']);
+  assert.deepEqual(Object.keys(input.artifactFiles['501']), ['junit.xml'], 'only XML files are kept');
+  assert.ok(!fake.requests.some((r) => r.url.endsWith('/logs')), 'JUnit from the failed attempt covers the run, so its log is not read');
+  const result = analyse(input);
+  assert.deepEqual(result.tests.map((t) => [t.test, t.confidence, t.occurrences[0].evidence]), [['tests.test_api :: test_health', 'high', 'fail-then-pass']]);
+  assert.ok(result.notes.some((n) => n.startsWith('artifact "test-results-huge" on run 1 is 47.7 MB, over the 20.0 MB cap')));
+  assert.ok(result.notes.includes('1 test-results artifact(s) of flipped runs had expired'));
+
+  const capped = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn }), options({ maxDownloads: 1 }));
+  assert.deepEqual(Object.keys(capped.artifactFiles), ['501']);
+  assert.ok(capped.notes.includes('--max-downloads: 1 more test-results artifact(s) were not downloaded after 1'));
+});
+
+test('an expired log is a note, not a crash', async () => {
+  const routes: Record<string, Route> = {
+    [LIST(1)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    ...flippedRun(1),
+    [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
+    [`${BASE}/repos/o/r/actions/jobs/11/logs`]: () => new Response('Gone', { status: 410 }),
+  };
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: fakeFetch(routes).fn }), options());
+  assert.deepEqual(input.notes, ['log of job 11 (run 1): GitHub 410 for /repos/o/r/actions/jobs/11/logs: Gone']);
+});
