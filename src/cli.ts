@@ -15,6 +15,7 @@ const commands: Record<string, () => Promise<Command>> = {
   mine: () => import('./commands/mine.ts'),
   investigate: () => import('./commands/investigate.ts'),
   scan: () => import('./commands/scan.ts'),
+  serve: () => import('./commands/serve.ts'),
 };
 
 const [name, ...args] = process.argv.slice(2);
