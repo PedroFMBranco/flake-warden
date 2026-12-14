@@ -2,7 +2,7 @@
 // against a git snapshot kept in a separate directory, so nothing inside the workspace leads to it.
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 
@@ -38,10 +38,12 @@ export function createWorkspace(repoDir: string, hide: string[] = []): Workspace
     },
   });
   const nodeModules = join(dir, 'node_modules');
-  if (existsSync(join(repoDir, 'node_modules'))) cloneReadOnly(join(repoDir, 'node_modules'), nodeModules);
+  if (existsSync(join(repoDir, 'node_modules'))) cloneReadOnly(realpathSync(join(repoDir, 'node_modules')), nodeModules);
 
+  // weakening() reads the a/ and b/ prefixes of the diff, so the user's git config may not change them.
+  const settings = ['user.name=flake-warden', 'user.email=flake-warden@localhost', 'diff.noprefix=false', 'diff.mnemonicPrefix=false', 'color.ui=false'];
   const git = (...args: string[]) =>
-    execFileSync('git', ['--git-dir', gitDir, '--work-tree', dir, '-c', 'user.name=flake-warden', '-c', 'user.email=flake-warden@localhost', ...args], {
+    execFileSync('git', ['--git-dir', gitDir, '--work-tree', dir, ...settings.flatMap((s) => ['-c', s]), ...args], {
       cwd: dir,
       encoding: 'utf8',
     });
@@ -55,11 +57,11 @@ export function createWorkspace(repoDir: string, hide: string[] = []): Workspace
     dir,
     changedFiles: () => {
       git('add', '-A');
-      return git('diff', '--cached', '--name-only').split('\n').filter(Boolean);
+      return git('diff', '--cached', '--no-ext-diff', '--name-only').split('\n').filter(Boolean);
     },
     patch: () => {
       git('add', '-A');
-      return git('diff', '--cached');
+      return git('diff', '--cached', '--no-ext-diff');
     },
     dispose: () => {
       if (existsSync(nodeModules)) execFileSync('chmod', ['-R', 'u+w', nodeModules]);

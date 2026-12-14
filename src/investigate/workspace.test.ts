@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { createWorkspace, scrubbedEnv } from './workspace.ts';
+import { weakening } from './investigate.ts';
 
 let repo: string;
 
@@ -63,4 +64,35 @@ test('scrubbedEnv drops names that look like secrets and keeps only what it is t
   };
   assert.deepEqual(Object.keys(scrubbedEnv(env)).sort(), ['HOME', 'PATH']);
   assert.deepEqual(Object.keys(scrubbedEnv(env, ['ANTHROPIC_API_KEY'])).sort(), ['ANTHROPIC_API_KEY', 'HOME', 'PATH']);
+});
+
+test('a symlinked node_modules is cloned from its target, and the target stays writable', () => {
+  const shared = mkdtempSync(join(tmpdir(), 'fw-shared-'));
+  renameSync(join(repo, 'node_modules'), join(shared, 'node_modules'));
+  symlinkSync(join(shared, 'node_modules'), join(repo, 'node_modules'));
+  const ws = createWorkspace(repo);
+  try {
+    assert.equal(lstatSync(join(ws.dir, 'node_modules')).isSymbolicLink(), false);
+    assert.equal(readFileSync(join(ws.dir, 'node_modules', 'lib', 'index.js'), 'utf8'), 'export default 1;\n');
+    writeFileSync(join(shared, 'node_modules', 'lib', 'index.js'), 'export default 3;\n');
+  } finally {
+    ws.dispose();
+    rmSync(shared, { recursive: true, force: true });
+  }
+});
+
+test("the user's git diff settings cannot hide a weakened test from the check", () => {
+  const config = join(repo, 'gitconfig');
+  writeFileSync(config, '[diff]\n\tnoprefix = true\n\tmnemonicPrefix = true\n[color]\n\tui = always\n');
+  const saved = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = config;
+  const ws = createWorkspace(repo);
+  try {
+    writeFileSync(join(ws.dir, 'test', 'a.test.ts'), 'it.skip("x", () => {})\n');
+    assert.deepEqual(weakening(ws.patch()), ['skips or narrows tests']);
+  } finally {
+    ws.dispose();
+    if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = saved;
+  }
 });

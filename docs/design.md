@@ -153,7 +153,7 @@ When the agent gives up, `investigate --live` posts everything it learned on the
 
 - The token that `investigate --live` uses can push to its own branch and comment. It cannot merge.
 - Each attempt has a time cap and a cost cap, and each test run has a time cap.
-- Test output and logs are untrusted input. The agent has no tool that can send data out, and its pull requests get reviewed like anyone else's.
+- Test output and logs are untrusted input. The agent's own tools cannot reach the network, but test code it writes can, so the runner's network access is what limits what leaves it. Its pull requests get reviewed like anyone else's.
 - One setting per repository switches the agent off.
 
 What the workspace does and does not protect:
@@ -161,7 +161,9 @@ What the workspace does and does not protect:
 - The agent's file tools stay inside the workspace, so the hidden paths and the real `node_modules` are out of their reach. That rule holds against the file tools only.
 - The test runner executes code the agent wrote, with the user's permissions. That code can read any file by its absolute path, open network connections, and see the environment it runs in. The workspace is not a sandbox.
 - The harness drops every environment variable whose name looks like a secret (`TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `CREDENTIAL`, `AWS_*`, `GH_*`, `GITHUB_*`) before it starts the agent and before each test run. The agent process keeps `ANTHROPIC_API_KEY`, so the test runner the agent starts itself inherits it too. Secrets in files on disk are not covered.
-- So `investigate` must run in a disposable runner with no secrets: a CI job or a container that holds only the checkout and the model key. Run locally, it is a convenience for trying the tool, not a sandbox.
+- With `--live`, the harness process itself holds `GITHUB_TOKEN`. The scrub keeps it out of the agent's and the test runs' environments, but code running as the same user could still read it from that process, so give `--live` a token that can only push branches and comment.
+- Run as root, which is the default in many containers, the read-only clone of `node_modules` protects nothing. Run as an unprivileged user.
+- So `investigate` must run in a disposable runner with no secrets: a CI job or a container that holds only the checkout, the model key and, with `--live`, that narrow token. Run locally, it is a convenience for trying the tool, not a sandbox.
 
 ## How we know it works
 
