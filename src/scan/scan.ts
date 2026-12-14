@@ -20,8 +20,8 @@ export interface ScanOptions extends ScanCaps {
 
 export interface ScanEnvironment {
   token?: string;
-  /** Read and write out/scan-cache/ under the working directory. */
-  cache: boolean;
+  /** Where answers are cached, such as CACHE_DIR; null neither reads nor writes a cache. */
+  cacheDir: string | null;
   onProgress?: (progress: ScanProgress) => void | Promise<void>;
   fetch?: typeof fetch;
 }
@@ -34,7 +34,7 @@ export interface ScanOutcome {
 
 export async function runScan(repo: RepoRef, options: ScanOptions, env: ScanEnvironment): Promise<ScanOutcome> {
   const { token } = env;
-  const client = scanClient({ repo, base: apiBase(), token, cacheDir: env.cache ? CACHE_DIR : null, maxCalls: options.maxCalls, fetch: env.fetch });
+  const client = scanClient({ repo, base: apiBase(), token, cacheDir: env.cacheDir, maxCalls: options.maxCalls, fetch: env.fetch });
   const input = await collect(client, {
     ...options,
     repo,

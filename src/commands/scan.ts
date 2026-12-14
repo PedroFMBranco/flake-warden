@@ -3,7 +3,7 @@ import { UsageError } from '../cli-error.ts';
 import { duration } from '../format.ts';
 import { DEFAULTS } from '../scan/collect.ts';
 import { parseRepo } from '../scan/repo.ts';
-import { runScan } from '../scan/scan.ts';
+import { CACHE_DIR, runScan } from '../scan/scan.ts';
 import type { ScanResult } from '../scan/types.ts';
 
 export const summary = 'preview re-run flips on any public repository, read-only, nothing installed';
@@ -78,7 +78,7 @@ export async function run(args: string[]): Promise<void> {
       maxLogs: count(values['max-logs'], '--max-logs'),
       maxLogBytes: count(values['max-log-mb'], '--max-log-mb') * 1024 * 1024,
     },
-    { token: process.env.GITHUB_TOKEN || undefined, cache: values.cache },
+    { token: process.env.GITHUB_TOKEN || undefined, cacheDir: values.cache ? CACHE_DIR : null },
   );
   console.log(values.json ? JSON.stringify(result, null, 2) : render(result));
 }

@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { CACHE_DIR } from '../scan/scan.ts';
 import { DEFAULT_PORT, serve } from '../serve/server.ts';
 
 export const summary = 'a local page to preview any public repository\'s re-run flips, on 127.0.0.1';
@@ -18,7 +19,7 @@ export async function run(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { port: { type: 'string', default: String(DEFAULT_PORT) } } });
   const port = Number(values.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`--port takes a port number, got ${values.port}`);
-  const server = await serve({ port, token: process.env.GITHUB_TOKEN || undefined, cache: true });
+  const server = await serve({ port, token: process.env.GITHUB_TOKEN || undefined, cacheDir: CACHE_DIR });
   console.log(`flake-warden serve: http://127.0.0.1:${server.port}/ (${process.env.GITHUB_TOKEN ? 'GITHUB_TOKEN set' : 'no GITHUB_TOKEN: job flips only, 60 requests an hour'}); Ctrl-C stops it`);
   await new Promise<void>((resolve) => process.once('SIGINT', resolve).once('SIGTERM', resolve));
   await server.close();

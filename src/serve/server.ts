@@ -42,14 +42,16 @@ export interface ServeOptions {
   /** 0 picks a free port. */
   port: number;
   token?: string;
-  /** Read and write out/scan-cache/ unless a request asks to refresh. */
-  cache: boolean;
+  /** Where answers are cached, such as CACHE_DIR, unless a request asks to refresh; null turns the cache off. */
+  cacheDir: string | null;
   fetch?: typeof fetch;
   log?: (line: string) => void;
   now?: () => Date;
 }
 
 export interface Server {
+  /** The address listened on: always the loopback address. */
+  address: string;
   port: number;
   close(): Promise<void>;
 }
@@ -100,7 +102,8 @@ export async function serve(options: ServeOptions): Promise<Server> {
 
     const days = Number(body.days);
     const scanOptions: ScanOptions = { ...PREVIEW, days: Number.isFinite(days) ? Math.min(MAX_DAYS, Math.max(1, Math.round(days))) : PREVIEW.days };
-    const cache = options.cache && body.refresh !== true;
+    const cacheDir = body.refresh === true ? null : options.cacheDir;
+    const cache = cacheDir !== null;
     const scan: Scan & { state: 'running' } = { id: randomUUID(), repo: repo.full, state: 'running', progress: null };
     scans.set(scan.id, scan);
     for (const id of [...scans.keys()].slice(0, Math.max(0, scans.size - KEPT_SCANS))) scans.delete(id);
@@ -111,7 +114,7 @@ export async function serve(options: ServeOptions): Promise<Server> {
     try {
       const outcome = await runScan(repo, scanOptions, {
         token,
-        cache,
+        cacheDir,
         fetch: options.fetch,
         onProgress: (progress) => {
           scan.progress = progress;
@@ -171,8 +174,10 @@ export async function serve(options: ServeOptions): Promise<Server> {
     server.once('error', reject);
     server.listen(options.port, '127.0.0.1', resolve);
   });
-  port = (server.address() as AddressInfo).port;
+  const bound = server.address() as AddressInfo;
+  port = bound.port;
   return {
+    address: bound.address,
     port,
     close: () =>
       new Promise<void>((resolve, reject) => {

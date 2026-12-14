@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { serve, type ServeOptions } from './server.ts';
 
@@ -39,9 +42,10 @@ const post = (port: number, body: unknown, headers: Record<string, string> = {})
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 
 // One re-run run whose job failed in attempt 1 and passed in attempt 2, listed on every day of the window.
-function github(gate?: Promise<void>): typeof fetch {
+function github(gate?: Promise<void>, seen: string[] = []): typeof fetch {
   return (async (input: string | URL | Request) => {
     const url = String(input);
+    seen.push(url);
     await gate;
     if (url.includes('/actions/runs?status=completed')) {
       const runs = url.endsWith('&page=1')
@@ -64,7 +68,7 @@ function github(gate?: Promise<void>): typeof fetch {
 
 async function withServer(options: Partial<ServeOptions>, body: (port: number, logs: string[]) => Promise<void>): Promise<void> {
   const logs: string[] = [];
-  const server = await serve({ port: 0, token: TOKEN, cache: false, fetch: github(), log: (line) => logs.push(line), ...options });
+  const server = await serve({ port: 0, token: TOKEN, cacheDir: null, fetch: github(), log: (line) => logs.push(line), ...options });
   try {
     await body(server.port, logs);
   } finally {
@@ -81,6 +85,40 @@ async function finished(port: number, id: string): Promise<{ state: string; erro
   }
   throw new Error('the scan did not finish');
 }
+
+test('the server listens on the loopback address only', async () => {
+  const server = await serve({ port: 0, cacheDir: null, log: () => {} });
+  try {
+    assert.equal(server.address, '127.0.0.1');
+  } finally {
+    await server.close();
+  }
+});
+
+test('a scan reuses cached answers, and refresh asks GitHub again', async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'fw-serve-cache-'));
+  const seen: string[] = [];
+  try {
+    await withServer({ cacheDir, fetch: github(undefined, seen) }, async (port) => {
+      const scan = async (body: object) => {
+        const before = seen.length;
+        const { id } = JSON.parse((await post(port, { repo: 'o/r', days: 2, ...body })).body);
+        assert.equal((await finished(port, id)).state, 'done');
+        return { requests: seen.length - before, page: (await request(port, { path: `/scan/${id}` })).body };
+      };
+      const first = await scan({});
+      assert.ok(first.requests > 0);
+      const cached = await scan({});
+      assert.equal(cached.requests, 0, 'the second scan is served from the cache');
+      assert.ok(cached.page.includes('Cached answers date from'));
+      const fresh = await scan({ refresh: true });
+      assert.equal(fresh.requests, first.requests, 'refresh fetches everything again');
+      assert.ok(fresh.page.includes('The cache was ignored'));
+    });
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
 
 test('a request addressed to any host but 127.0.0.1 or localhost on this port is refused', async () => {
   await withServer({}, async (port) => {
