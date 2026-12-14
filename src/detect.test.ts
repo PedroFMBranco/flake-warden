@@ -142,3 +142,10 @@ test('a flaky test whose newest commit failed five runs in a row is broken, not 
   assert.deepEqual([d.broken[0].commit, d.broken[0].runs], ['b', 5]);
   assert.deepEqual(ids(detect([...flakyPast, ...Array.from({ length: 4 }, () => run('b', { t: 'failed' }))])).flaky, ['t'], 'four is not enough');
 });
+
+test('a test that always fails in one job and always passes in another on the same commit is not flaky', () => {
+  const inJob = (job: string, outcome: Outcome) => ({ ...run('a', { t: outcome }), job });
+  const d = detect([inJob('unit', 'failed'), inJob('e2e', 'passed'), inJob('unit', 'failed'), inJob('e2e', 'passed')]);
+  assert.deepEqual(ids(d).flaky, []);
+  assert.deepEqual(ids(detect([inJob('unit', 'failed'), inJob('unit', 'passed'), inJob('unit', 'failed'), inJob('e2e', 'passed')])).flaky, ['t'], 'mixed within one job is flaky');
+});

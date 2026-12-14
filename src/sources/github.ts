@@ -53,7 +53,20 @@ export async function defaultBranch(api: GitHubApi, repo: string): Promise<strin
 // A pull_request run tests a merge of the head with the base, not head_sha, and two runs on one head can
 // test different merges. Only attempts of the same run share that merge, so each run is its own code key.
 function codeKey(run: WorkflowRun): string {
-  return run.event === 'pull_request' || run.event === 'pull_request_target' ? `${run.head_sha}+merge-${run.id}` : run.head_sha;
+  return isPullRequest(run) ? `${run.head_sha}+merge-${run.id}` : run.head_sha;
+}
+
+function isPullRequest(run: WorkflowRun): boolean {
+  return run.event === 'pull_request' || run.event === 'pull_request_target';
+}
+
+const BRANCH_EVENTS = new Set(['push', 'schedule', 'workflow_dispatch']);
+
+// Only these events test the branch itself. A pull request's head_branch is the contributor's branch, and a
+// fork's own main must not pass for the default branch, so every other event gets a name no branch can have.
+function branchOf(run: WorkflowRun): string | undefined {
+  if (BRANCH_EVENTS.has(run.event)) return run.head_branch ?? undefined;
+  return `${isPullRequest(run) ? 'pr' : run.event}:${run.head_branch ?? ''}`;
 }
 
 export async function runsFromGitHub(api: GitHubApi, options: GitHubSourceOptions): Promise<Run[]> {
@@ -90,11 +103,13 @@ export async function runsFromGitHub(api: GitHubApi, options: GitHubSourceOption
           .flatMap(([, xml]) => parseJUnit(xml))
           .filter((c) => c.file !== VITEST_UNHANDLED)
           .map(({ file, name, ...rest }) => ({ testId: testIdOf(file, name), ...rest }));
+        const branch = branchOf(workflowRun);
         runs.push({
           runId: `${workflowRun.id}/${job}`,
           attempt,
           commit: codeKey(workflowRun),
-          ...(workflowRun.head_branch ? { branch: workflowRun.head_branch } : {}),
+          job,
+          ...(branch ? { branch } : {}),
           ...timing(jobsByAttempt.get(attempt)!, job, artifact.created_at),
           tests,
         });

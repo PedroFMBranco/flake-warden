@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { detect } from '../detect.ts';
+import { DEFAULT_OPTIONS, detect } from '../detect.ts';
 import { runsFromGitHub, unzip, type GitHubApi } from './github.ts';
 
 function junit(cases: Record<string, 'passed' | 'failed'>): string {
@@ -96,12 +96,12 @@ test('builds one run per job attempt from flake-warden artifacts', async () => {
   const runs = await runsFromGitHub(api, { repo: 'o/r', since: new Date('2026-01-01T00:00:00Z') });
 
   assert.deepEqual(
-    runs.map((r) => ({ runId: r.runId, attempt: r.attempt, commit: r.commit, branch: r.branch, durationMs: r.durationMs, tests: r.tests.length })),
+    runs.map((r) => ({ runId: r.runId, attempt: r.attempt, commit: r.commit, job: r.job, branch: r.branch, durationMs: r.durationMs, tests: r.tests.length })),
     [
-      { runId: '11/test', attempt: 1, commit: 'sha-a', branch: 'main', durationMs: 300_000, tests: 2 },
-      { runId: '11/test', attempt: 2, commit: 'sha-a', branch: 'main', durationMs: 300_000, tests: 2 },
-      { runId: '12/test', attempt: 1, commit: 'sha-a', branch: 'main', durationMs: 120_000, tests: 2 },
-      { runId: '14/test', attempt: 1, commit: 'sha-a+merge-14', branch: 'feature', durationMs: 60_000, tests: 2 },
+      { runId: '11/test', attempt: 1, commit: 'sha-a', job: 'test', branch: 'main', durationMs: 300_000, tests: 2 },
+      { runId: '11/test', attempt: 2, commit: 'sha-a', job: 'test', branch: 'main', durationMs: 300_000, tests: 2 },
+      { runId: '12/test', attempt: 1, commit: 'sha-a', job: 'test', branch: 'main', durationMs: 120_000, tests: 2 },
+      { runId: '14/test', attempt: 1, commit: 'sha-a+merge-14', job: 'test', branch: 'pr:feature', durationMs: 60_000, tests: 2 },
     ],
   );
   assert.equal(runs[0].tests[0].testId, 'demo/test/a.test.ts :: saves an order');
@@ -132,4 +132,30 @@ test('unzip returns every file in the archive by its path', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a fork's pull request from its own main cannot make a test broken on the default branch", async () => {
+  const run = (id: number, event: string, branch: string, sha: string) => ({ id, head_sha: sha, head_branch: branch, event });
+  const attempt = (id: number, n: number, minute: number) => [
+    `/repos/o/r/actions/runs/${id}/attempts/${n}/jobs?per_page=100`,
+    { jobs: [{ name: 'test', run_attempt: n, started_at: `2026-01-0${minute}T09:00:00Z`, completed_at: `2026-01-0${minute}T09:01:00Z` }] },
+  ];
+  const artifacts = (id: number) => [`/repos/o/r/actions/runs/${id}/artifacts?per_page=100`, { artifacts: [1, 2].map((n) => ({ id: id * 10 + n, name: `flake-warden-${n}-test`, expired: false, created_at: '2026-01-02T00:00:00Z' })) }];
+  const routes: Record<string, unknown> = Object.fromEntries([
+    ['/repos/o/r/actions/runs?status=completed&created=>=2026-01-01&per_page=100&page=1', { workflow_runs: [run(21, 'push', 'main', 'sha-main'), run(22, 'pull_request', 'main', 'sha-fork')] }],
+    artifacts(21),
+    artifacts(22),
+    attempt(21, 1, 2),
+    attempt(21, 2, 3),
+    attempt(22, 1, 4),
+    attempt(22, 2, 5),
+  ]);
+  const api: GitHubApi = {
+    json: async <T,>(path: string) => routes[path] as T,
+    files: async (path) => new Map([['junit.xml', junit({ 'saves an order': path.includes('/artifacts/22') ? 'failed' : 'passed' })]]),
+  };
+  const runs = await runsFromGitHub(api, { repo: 'o/r', since: new Date('2026-01-01T00:00:00Z') });
+  assert.deepEqual(runs.map((r) => r.branch), ['main', 'main', 'pr:main', 'pr:main']);
+  const d = detect(runs, { ...DEFAULT_OPTIONS, branch: 'main' });
+  assert.deepEqual([d.broken, d.watching], [[], ['demo/test/a.test.ts :: saves an order']]);
 });

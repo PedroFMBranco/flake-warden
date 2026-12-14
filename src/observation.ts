@@ -21,8 +21,10 @@ export interface Run {
   attempt: number;
   /** The code under test. Mixed results on one commit are what make a test flaky. */
   commit: string;
-  /** The branch the run tested, when the source knows it. */
+  /** The branch the run tested, when the source knows it. Runs of other events, such as pull requests, carry a prefixed name like `pr:main` that never equals a branch. */
   branch?: string;
+  /** The CI job, when the source knows it. A test can pass in one job and fail in another on the same code without being flaky. */
+  job?: string;
   startedAt: string;
   /** Wall time of the job: what a re-run of this attempt costs. */
   durationMs: number;

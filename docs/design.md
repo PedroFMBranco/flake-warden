@@ -41,6 +41,10 @@ Flaky wins over a short all-failed streak on purpose. A test that fails 30% of t
 
 A pull request run tests a merge of its head with the base branch, not the head commit itself. Two runs on the same head can test different merges, so the GitHub reader treats each pull request run as its own code. Only re-run attempts of that run count as the same code.
 
+Only push, scheduled and manual runs count as runs on a branch. Every other run gets a branch name no branch can have, such as `pr:main` for a pull request from a branch named `main`. Without that, a fork's pull request from its own `main` would count as the default branch and could make a test broken.
+
+Mixed results count per commit and job. A test that always fails in one job and always passes in another on the same commit differs by environment, not by luck, so it is not flaky; the broken and watching rules decide it. The GitHub reader takes the job from the artifact name; census runs have none.
+
 A re-run of the same job where the test changed result is a re-run flip, the strongest evidence of flakiness. It is reported but not required, because many teams push a new commit instead of re-running.
 
 Hours lost come from re-runs only. A failed attempt that a later attempt of the same job followed was re-run, so its wall time is the cost. The cost is split equally among the flaky tests that failed in that attempt. An attempt where only broken tests failed costs flaky tests nothing. Census data has no re-runs, so it reports no hours lost.

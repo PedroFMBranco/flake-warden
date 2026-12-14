@@ -128,9 +128,11 @@ function brokenCommit(results: Result[], minRuns: number, branch: string | undef
   return onNewest.length >= minRuns && onNewest.every((r) => r.failed) ? newest : null;
 }
 
+// Grouped by commit and job: a test that always fails in one job and always passes in another differs by
+// environment, not by luck.
 function mixedResults(results: Result[]): Result[] {
-  const byCommit = Map.groupBy(results, (r) => r.run.commit);
-  return [...byCommit.values()].filter((rs) => rs.some((r) => r.failed) && rs.some((r) => !r.failed)).flat();
+  const byCode = Map.groupBy(results, (r) => `${r.run.commit}\0${r.run.job ?? ''}`);
+  return [...byCode.values()].filter((rs) => rs.some((r) => r.failed) && rs.some((r) => !r.failed)).flat();
 }
 
 function rerunFlips(results: Result[]): number {
