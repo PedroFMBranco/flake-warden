@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { localFile, mayWrite } from '../config.ts';
+import { CONFIG_PATH, configFrom, mayWrite } from '../config.ts';
 import { historyByTest } from '../history.ts';
 import { PROPOSE_DEFAULTS, proposeQuarantine, parseQuarantine, QUARANTINE_PATH, type QuarantineEntry } from '../quarantine.ts';
 import { testKey } from '../report.ts';
 import { openIssuesByKey } from '../sync.ts';
-import { historyOptions, historyUsage, loadConfig, loadDetection } from './input.ts';
-import { chooseWriter, writerOptions, writerUsage } from './writer.ts';
+import { historyOptions, historyUsage, loadDetection, repoFiles } from './input.ts';
+import { writeTarget, writerFor, writerOptions, writerUsage } from './writer.ts';
 
 export const summary = 'propose quarantine additions and removals as a pull request';
 
@@ -14,8 +14,9 @@ export const usage = `usage:
   flake-warden quarantine --history out/history.jsonl [--dry-run]
   GITHUB_TOKEN=... flake-warden quarantine --github owner/repo --live
 
-Needs level quarantine or higher in .flaky/config.yml, read from the --github repository's default branch,
-or from --repo-dir with --history. A dry run unless --live is given. Never writes to the default branch.
+Needs level quarantine or higher in .flaky/config.yml. It and .flaky/quarantine.yml are read from the default
+branch of the repository it writes to with --live, or of the --github repository; only a dry run on --history
+reads them from --repo-dir. A dry run unless --live is given. Never writes to the default branch.
 
 options:
   --live                       open a real pull request (needs GITHUB_TOKEN)
@@ -28,10 +29,6 @@ ${historyUsage}`;
 
 export function quarantineFrom(text: string | null): QuarantineEntry[] {
   return text === null ? [] : parseQuarantine(text);
-}
-
-export function readQuarantine(repoDir: string): QuarantineEntry[] {
-  return quarantineFrom(localFile(repoDir, QUARANTINE_PATH));
 }
 
 export async function run(args: string[]): Promise<void> {
@@ -47,15 +44,18 @@ export async function run(args: string[]): Promise<void> {
       'min-runs-to-release': { type: 'string', default: String(PROPOSE_DEFAULTS.minRunsToRelease) },
     },
   });
-  const decision = mayWrite(await loadConfig(values), 'quarantine', 'quarantine');
+  const target = writeTarget({ ...values, repo: values.repo ?? values.github }, values.live ? undefined : 'no --live');
+  const files = await repoFiles(values, target);
+  const decision = mayWrite(configFrom(await files(CONFIG_PATH)), 'quarantine', 'quarantine');
   if (!decision.write) {
     console.log(decision.reason);
     return;
   }
 
-  const current = readQuarantine(values['repo-dir']);
+  // The proposal starts from the quarantine that a human merged, so a pull request never reverts it.
+  const current = quarantineFrom(await files(QUARANTINE_PATH));
   const { runs, detection } = await loadDetection(values);
-  const writer = chooseWriter({ ...values, repo: values.repo ?? values.github }, values.live ? undefined : 'no --live');
+  const writer = writerFor(target, values.out);
   const openIssues = await openIssuesByKey(writer);
   const issues = new Map(
     detection.flaky.flatMap((f) => {

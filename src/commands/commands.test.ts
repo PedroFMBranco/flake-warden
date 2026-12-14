@@ -174,19 +174,24 @@ test('gate fails when the report holds no test results', () => {
   assert.match(r.stderr, /no test results found/);
 });
 
-// A stand-in for api.github.com that serves the repository and its .flaky/config.yml, and answers 404 to everything else.
-async function fakeGitHub(config: string | null): Promise<{ url: string; paths: string[]; close(): void }> {
-  const paths: string[] = [];
+// A stand-in for api.github.com that serves the repository, the given files on its default branch and an empty issue
+// list, and answers 404 to everything else. `requests` records each one as "METHOD path".
+async function fakeGitHub(files: Record<string, string>): Promise<{ url: string; requests: string[]; close(): void }> {
+  const requests: string[] = [];
   const server = createServer((req, res) => {
-    paths.push(req.url ?? '');
+    const url = req.url ?? '';
+    requests.push(`${req.method} ${url}`);
+    const file = Object.entries(files).find(([path]) => url === `/repos/o/r/contents/${path}?ref=main`)?.[1];
     const body =
-      req.url === '/repos/o/r' ? { default_branch: 'main' }
-      : req.url === '/repos/o/r/contents/.flaky/config.yml?ref=main' && config !== null ? { content: Buffer.from(config).toString('base64'), encoding: 'base64' }
+      req.method !== 'GET' ? null
+      : url === '/repos/o/r' ? { default_branch: 'main' }
+      : url.startsWith('/repos/o/r/issues?') ? []
+      : file !== undefined ? { content: Buffer.from(file).toString('base64'), encoding: 'base64' }
       : null;
     res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(body ?? { message: 'Not Found' }));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, paths, close: () => server.close() };
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests, close: () => server.close() };
 }
 
 function fwAsync(args: string[], env: Record<string, string>): Promise<{ status: number | null; stdout: string; stderr: string }> {
@@ -201,19 +206,19 @@ function fwAsync(args: string[], env: Record<string, string>): Promise<{ status:
 }
 
 test('with --github, report and quarantine obey the config on the default branch, not the local checkout', async () => {
-  const off = await fakeGitHub('enabled: false\n');
+  const off = await fakeGitHub({ '.flaky/config.yml': 'enabled: false\n' });
   try {
     const w = workspace('github-config-off', 'level: investigate\n');
     const r = await fwAsync(['report', '--github', 'o/r', '--repo-dir', w.dir, '--out', w.out], { GITHUB_TOKEN: 'x', GITHUB_API_URL: off.url });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /switched off .* report wrote nothing/);
     assert.equal(existsSync(w.out), false);
-    assert.ok(!off.paths.some((p) => p.includes('/actions/')), 'no runs read once switched off');
+    assert.ok(!off.requests.some((r) => r.includes('/actions/')), 'no runs read once switched off');
   } finally {
     off.close();
   }
 
-  const missing = await fakeGitHub(null);
+  const missing = await fakeGitHub({});
   try {
     const w = workspace('github-config-missing', 'level: quarantine\n');
     const r = await fwAsync(['quarantine', '--github', 'o/r', '--repo-dir', w.dir, '--out', w.out], { GITHUB_TOKEN: 'x', GITHUB_API_URL: missing.url });
@@ -224,13 +229,43 @@ test('with --github, report and quarantine obey the config on the default branch
   }
 });
 
+test('a report that writes to GitHub obeys the config on the default branch, even with history from --history', async () => {
+  const off = await fakeGitHub({ '.flaky/config.yml': 'enabled: false\n' });
+  try {
+    const w = workspace('history-write-off', 'level: observe\n');
+    const r = await fwAsync(['report', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--repo', 'o/r'], { GITHUB_TOKEN: 'x', GITHUB_API_URL: off.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /switched off .* report wrote nothing/);
+    assert.equal(existsSync(w.out), false);
+    assert.deepEqual(off.requests.filter((req) => !req.startsWith('GET ')), []);
+  } finally {
+    off.close();
+  }
+});
+
+test('a live quarantine proposal starts from the quarantine on the default branch, not the local checkout', async () => {
+  const remote = await fakeGitHub({
+    '.flaky/config.yml': 'level: quarantine\n',
+    '.flaky/quarantine.yml': '- test: "a.test.ts :: wobbles"\n  reason: r\n  added: 2026-01-01\n',
+  });
+  try {
+    const w = workspace('q-live-remote', 'level: quarantine\n');
+    const r = await fwAsync(['quarantine', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--repo', 'o/r', '--live'], { GITHUB_TOKEN: 'x', GITHUB_API_URL: remote.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /nothing to propose: 1 quarantined/);
+    assert.deepEqual(remote.requests.filter((req) => !req.startsWith('GET ')), []);
+  } finally {
+    remote.close();
+  }
+});
+
 test('investigate --live obeys the config on the default branch, and needs a token and a repository', async () => {
   const w = workspace('inv-live', 'level: investigate\n');
   const noToken = fw(['investigate', '--test', 'a.test.ts :: wobbles', '--repo-dir', w.dir, '--out', w.out, '--live', '--repo', 'o/r']);
   assert.equal(noToken.status, 1);
   assert.match(noToken.stderr, /--live needs GITHUB_TOKEN and --repo owner\/repo/);
 
-  const remote = await fakeGitHub('level: quarantine\n');
+  const remote = await fakeGitHub({ '.flaky/config.yml': 'level: quarantine\n' });
   try {
     const r = await fwAsync(['investigate', '--test', 'a.test.ts :: wobbles', '--repo-dir', w.dir, '--out', w.out, '--live', '--repo', 'o/r'], { GITHUB_TOKEN: 'x', GITHUB_API_URL: remote.url });
     assert.equal(r.status, 0, r.stderr);

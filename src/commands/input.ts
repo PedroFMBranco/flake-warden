@@ -2,11 +2,12 @@
 
 import { readFileSync } from 'node:fs';
 import { UsageError } from '../cli-error.ts';
-import { CONFIG_PATH, configFrom, readConfig, type Config } from '../config.ts';
+import { localFile } from '../config.ts';
 import { DEFAULT_OPTIONS, detect, type Detection } from '../detect.ts';
 import type { Run } from '../observation.ts';
 import { readHistory, runsFromHistory } from '../sources/census.ts';
 import { defaultBranch, githubApi, readRepoFile, runsFromGitHub } from '../sources/github.ts';
+import type { WriteTarget } from './writer.ts';
 
 export const historyOptions = {
   history: { type: 'string' },
@@ -37,11 +38,20 @@ function tokenOrThrow(): string {
   return token;
 }
 
-/** With --github the target repository's default branch decides, not whatever the local checkout holds. */
-export async function loadConfig(values: { history?: string; github?: string; 'repo-dir': string }): Promise<Config> {
-  if (values.history || !values.github) return readConfig(values['repo-dir']);
-  const api = githubApi(tokenOrThrow());
-  return configFrom(await readRepoFile(api, values.github, CONFIG_PATH, await defaultBranch(api, values.github)));
+/** Reads a file of the target repository, such as .flaky/config.yml; null when it does not exist. */
+export type RepoFiles = (path: string) => Promise<string | null>;
+
+/**
+ * Where .flaky/ is read from. A command that writes to GitHub obeys the target repository's default branch,
+ * whatever the local checkout holds, and so does one that reads its history with --github. Only a dry run on
+ * --history reads --repo-dir.
+ */
+export async function repoFiles(values: { history?: string; github?: string; 'repo-dir': string }, target: WriteTarget | undefined): Promise<RepoFiles> {
+  const remote = target ?? (values.history || !values.github ? undefined : { token: tokenOrThrow(), repo: values.github });
+  if (!remote) return async (path) => localFile(values['repo-dir'], path);
+  const api = githubApi(remote.token);
+  const branch = await defaultBranch(api, remote.repo);
+  return (path) => readRepoFile(api, remote.repo, path, branch);
 }
 
 export async function loadRuns(values: HistoryValues): Promise<{ runs: Run[]; branch?: string }> {
