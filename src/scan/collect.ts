@@ -40,6 +40,9 @@ const API_LIST_CAP = 1000;
 // Not in the docs: total_count never reads above 2500, whatever the query matches.
 const TOTAL_COUNT_CAP = 2500;
 const MAX_JOB_PAGES = 10;
+// JUnit XML compresses about tenfold, so a test-results archive that inflates past ten times its download cap is
+// not test results worth holding in memory.
+const INFLATE_RATIO = 10;
 
 export async function collect(client: ScanClient, options: CollectOptions): Promise<ScanInput> {
   const repo = options.repo.full;
@@ -173,7 +176,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
       }
       downloads++;
       const files = await get(`artifact "${artifact.name}" on run ${run.id}`, () =>
-        client.download(`/repos/${repo}/actions/artifacts/${artifact.id}/zip`, xmlFiles, { maxBytes: options.maxArtifactBytes, keep: 'refuse' }),
+        client.download(`/repos/${repo}/actions/artifacts/${artifact.id}/zip`, (zip) => xmlFiles(zip, options.maxArtifactBytes * INFLATE_RATIO), { maxBytes: options.maxArtifactBytes, keep: 'refuse' }),
       );
       if (files) input.artifactFiles[String(artifact.id)] = JSON.parse(files);
     }
@@ -240,8 +243,8 @@ async function attemptJobs(client: ScanClient, repo: string, runId: number, atte
   return jobs;
 }
 
-function xmlFiles(zip: Buffer): string {
-  return JSON.stringify(Object.fromEntries([...unzip(zip)].filter(([path]) => path.toLowerCase().endsWith('.xml'))));
+function xmlFiles(zip: Buffer, maxBytes: number): string {
+  return JSON.stringify(Object.fromEntries(unzip(zip, { maxBytes, keep: (path) => path.toLowerCase().endsWith('.xml') })));
 }
 
 function mb(bytes: number): string {

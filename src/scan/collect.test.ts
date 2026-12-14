@@ -212,6 +212,31 @@ test('artifacts: test results are downloaded within the size and count caps, oth
   assert.ok(capped.notes.includes('--max-downloads: 1 more test-results artifact(s) were not downloaded after 1'));
 });
 
+test('an archive that inflates past ten times the download cap becomes a note, and the scan goes on', async () => {
+  const xml = (outcome: string, padding = '') => `<testsuite><testcase classname="c" name="n">${outcome}</testcase>${padding}</testsuite>`;
+  const artifacts = [
+    { id: 501, name: 'junit-attempt-1', size_in_bytes: 9_000, expired: false, created_at: '2026-01-10T10:09:00Z' },
+    { id: 502, name: 'junit-attempt-2', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:29:00Z' },
+  ];
+  const bomb = zip({ 'junit.xml': xml('<failure/>', `<!--${' '.repeat(2_000_000)}-->`) });
+  assert.ok(bomb.length < 100_000, 'the archive itself is within the download cap');
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    ...flippedRun(1),
+    [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 2, artifacts }),
+    [`${BASE}/repos/o/r/actions/artifacts/501/zip`]: redirect('https://blob.test/501'),
+    [`${BASE}/repos/o/r/actions/artifacts/502/zip`]: redirect('https://blob.test/502'),
+    'https://blob.test/501': () => new Response(new Uint8Array(bomb)),
+    'https://blob.test/502': () => new Response(new Uint8Array(zip({ 'junit.xml': xml('') }))),
+    [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log11'),
+    'https://blob.test/log11': () => new Response('FAIL  test/a.test.ts > n'),
+  };
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn }), options({ maxArtifactBytes: 100_000 }));
+  assert.deepEqual(Object.keys(input.artifactFiles), ['502']);
+  assert.ok(input.notes.includes('artifact "junit-attempt-1" on run 1: the archive inflates to more than 1.0 MB; not read'), input.notes.join('\n'));
+  assert.equal(analyse(input).totals.flips, 1);
+});
+
 test('an expired log is a note, not a crash', async () => {
   const routes: Record<string, Route> = {
     [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),

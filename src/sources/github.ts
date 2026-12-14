@@ -2,10 +2,7 @@
 // The workflow names each artifact flake-warden-<attempt>-<job>, so a re-run never collides with the
 // attempt before it, and the attempt number does not depend on how GitHub lists re-runs.
 
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { parseJUnit } from '../junit.ts';
 import { testIdOf, type Run } from '../observation.ts';
 
@@ -175,21 +172,69 @@ export function githubApi(token: string, base = apiBase()): GitHubApi {
   };
 }
 
-export function unzip(archive: Buffer): Map<string, string> {
-  const dir = mkdtempSync(join(tmpdir(), 'flake-warden-'));
-  try {
-    writeFileSync(join(dir, 'archive.zip'), archive);
-    execFileSync('unzip', ['-q', '-o', 'archive.zip', '-d', 'out'], { cwd: dir });
-    const out = join(dir, 'out');
-    return new Map(
-      readdirSync(out, { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile())
-        .map((entry) => {
-          const full = join(entry.parentPath, entry.name);
-          return [full.slice(out.length + 1), readFileSync(full, 'utf8')] as const;
-        }),
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+/** What unzip inflates at most, over all the files it keeps, unless told otherwise. */
+export const UNZIP_MAX_BYTES = 256 * 1024 * 1024;
+
+const END = 0x06054b50;
+const CENTRAL = 0x02014b50;
+const LOCAL = 0x04034b50;
+const FULL32 = 0xffffffff;
+
+/**
+ * The files of a zip archive by path, inflated in memory. A download cap bounds only the compressed bytes, so
+ * inflating stops at maxBytes over all kept files: a small archive cannot expand without limit.
+ * Sizes and offsets come from the central directory, since a streamed archive leaves them zero in each local header.
+ */
+export function unzip(archive: Buffer, options: { maxBytes?: number; keep?: (path: string) => boolean } = {}): Map<string, string> {
+  const { maxBytes = UNZIP_MAX_BYTES, keep = () => true } = options;
+  const end = archive.lastIndexOf(signature(END));
+  if (end < 0 || end + 22 > archive.length) throw new Error('not a zip archive');
+  const count = archive.readUInt16LE(end + 10);
+  let at = archive.readUInt32LE(end + 16);
+  // Zip64 is needed only past 4 GB or 65535 files, far beyond any test-results download cap.
+  if (count === 0xffff || at === FULL32) throw new Error('zip64 archives are not read');
+  const files = new Map<string, string>();
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    if (archive.readUInt32LE(at) !== CENTRAL) throw new Error('not a zip archive: bad central directory');
+    const flags = archive.readUInt16LE(at + 8);
+    const method = archive.readUInt16LE(at + 10);
+    const compressed = archive.readUInt32LE(at + 20);
+    const nameLength = archive.readUInt16LE(at + 28);
+    const extraLength = archive.readUInt16LE(at + 30);
+    const local = archive.readUInt32LE(at + 42);
+    const name = archive.toString('utf8', at + 46, at + 46 + nameLength);
+    at += 46 + nameLength + extraLength + archive.readUInt16LE(at + 32);
+    if (name.endsWith('/') || !keep(name)) continue;
+    if (flags & 1) throw new Error(`${name} in the archive is encrypted`);
+    if (compressed === FULL32 || local === FULL32) throw new Error('zip64 archives are not read');
+    if (archive.readUInt32LE(local) !== LOCAL) throw new Error(`not a zip archive: bad local header for ${name}`);
+    const start = local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
+    const data = archive.subarray(start, start + compressed);
+    const room = maxBytes - total;
+    const tooBig = () => new Error(`the archive inflates to more than ${(maxBytes / 1024 / 1024).toFixed(1)} MB; not read`);
+    let body: Buffer;
+    if (method === 0) {
+      body = data;
+    } else if (method === 8) {
+      try {
+        body = inflateRawSync(data, { maxOutputLength: Math.max(room, 1) });
+      } catch (error) {
+        if ((error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw tooBig();
+        throw error;
+      }
+    } else {
+      throw new Error(`${name} in the archive uses compression method ${method}, which is not read`);
+    }
+    if (body.length > room) throw tooBig();
+    total += body.length;
+    files.set(name, body.toString('utf8'));
   }
+  return files;
+}
+
+function signature(value: number): Buffer {
+  const b = Buffer.alloc(4);
+  b.writeUInt32LE(value);
+  return b;
 }

@@ -138,6 +138,28 @@ test('unzip returns every file in the archive by its path', () => {
   }
 });
 
+test('unzip stops inflating at its cap, counts only the files it keeps, and reads a streamed archive, whose local headers carry no sizes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fw-test-'));
+  try {
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    writeFileSync(join(dir, 'src', 'big.bin'), Buffer.alloc(3 * 1024 * 1024));
+    writeFileSync(join(dir, 'src', 'junit.xml'), '<testsuites/>');
+    execFileSync('zip', ['-q', '-r', '../a.zip', '.'], { cwd: join(dir, 'src') });
+    const archive = readFileSync(join(dir, 'a.zip'));
+    assert.ok(archive.length < 64 * 1024, 'three megabytes of zeros compress to a few kilobytes');
+    assert.throws(() => unzip(archive, { maxBytes: 1024 * 1024 }), /inflates to more than 1\.0 MB/);
+    assert.deepEqual(Object.fromEntries(unzip(archive, { maxBytes: 1024 * 1024, keep: (path) => path.endsWith('.xml') })), { 'junit.xml': '<testsuites/>' });
+    assert.equal(unzip(archive, { maxBytes: 4 * 1024 * 1024 }).get('big.bin')?.length, 3 * 1024 * 1024);
+    execFileSync('zip', ['-q', '-0', '../stored.zip', 'big.bin'], { cwd: join(dir, 'src') });
+    assert.throws(() => unzip(readFileSync(join(dir, 'stored.zip')), { maxBytes: 1024 * 1024 }), /inflates to more than 1\.0 MB/, 'a stored file counts too');
+
+    execFileSync('sh', ['-c', 'printf "<testsuites/>" | zip -q ../streamed.zip -'], { cwd: join(dir, 'src') });
+    assert.deepEqual(Object.fromEntries(unzip(readFileSync(join(dir, 'streamed.zip')))), { '-': '<testsuites/>' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a fork's pull request from its own main cannot make a test broken on the default branch", async () => {
   const run = (id: number, event: string, branch: string, sha: string) => ({ id, head_sha: sha, head_branch: branch, event });
   const attempt = (id: number, n: number, minute: number) => [
