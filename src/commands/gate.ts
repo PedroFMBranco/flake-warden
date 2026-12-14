@@ -44,11 +44,12 @@ export async function run(args: string[]): Promise<void> {
   // Stepping down a level or switching the tool off must give back plain CI: every failure blocks again.
   const config = readConfig(values['repo-dir']);
   const honoured = config.enabled && allows(config, 'quarantine');
-  const quarantine = honoured ? readQuarantine(values['repo-dir']) : [];
+  const listed = readQuarantine(values['repo-dir']);
+  const quarantine = honoured ? listed : [];
   const detection = values.detection ? (JSON.parse(readFileSync(values.detection, 'utf8')) as Detection) : EMPTY;
 
   let note = checkNote(failed, detection, quarantine);
-  if (!honoured) {
+  if (!honoured && listed.length > 0) {
     const why = config.enabled ? `level is ${config.level}` : 'flake-warden is switched off';
     note += `\nThe quarantine is not applied because ${why} in ${CONFIG_PATH}, so every failure blocks.\n`;
   }
