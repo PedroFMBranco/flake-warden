@@ -5,7 +5,9 @@
   "repro": {
     "command": "npx vitest run demo/test/orders.test.ts --sequence.shuffle",
     "runs": 50,
-    "failures": 11,
+    "failures": 15,
+    "verifyRuns": 50,
+    "verifyCapped": false,
     "samples": [
       {
         "message": "Cannot read properties of undefined (reading 'id')",
@@ -34,30 +36,39 @@
     {
       "index": 1,
       "verified": true,
-      "reason": "passed 50 of 50 runs (before: failed 11 of 50)",
+      "reason": "passed 50 of 50 runs, then 50 of 50 in a fresh copy (before: failed 15 of 50)",
       "changedFiles": [
         "demo/test/orders.test.ts"
       ],
       "targetFailures": 0,
+      "verifyRuns": 50,
+      "confirmFailures": 0,
+      "confirmRuns": 50,
       "regressions": [],
-      "costUsd": 0.0431719,
+      "costUsd": 0.0422058,
       "deniedTools": [
-        "Bash: for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"✗|×|FAIL|Tests \"; done",
-        "Bash: for i in 1 2 3 4 5 6 7 8; do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"×\"; done; echo done"
+        "Bash: for i in 1 2 3 4 5 6 7 8; do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests |FAIL|✗|×\"; done"
       ],
       "report": {
         "outcome": "fix",
         "where": "test",
-        "cause": "The cancel test took the first of listByCustomer('cust-7') from a shared repo, which is empty when no earlier test has saved a cust-7 order, so under shuffle it got undefined.",
-        "summary": "The cancel test now creates and saves its own order before cancelling it, with the assertion unchanged. The target test passed in the shuffled runs I did. A different test (finds an order by id right after saving it) is also flaky because repo.save at line 38 is not awaited; I did not change it.",
-        "hypotheses": [],
+        "cause": "The cancel test depended on orders saved by earlier tests in a shared repo, so under shuffled order listByCustomer returned an empty list and order.id threw.",
+        "summary": "In demo/test/orders.test.ts the cancel test now creates and saves its own order (customer 'cust-cancel') before cancelling it. Assertions are unchanged. 3 shuffled runs passed.",
+        "hypotheses": [
+          {
+            "text": "Order-dependence on shared repo state in the cancel test",
+            "files": [
+              "demo/test/orders.test.ts:31"
+            ]
+          }
+        ],
         "ruledOut": [
-          "product code in orders.ts: the repo behaves correctly, and the failure came from the test depending on state left by other tests"
+          "Product code bug in cancel/listByCustomer: they behave correctly when data exists"
         ]
       }
     }
   ],
   "patch": "diff --git a/demo/test/orders.test.ts b/demo/test/orders.test.ts\nindex 57d3410..7db9212 100644\n--- a/demo/test/orders.test.ts\n+++ b/demo/test/orders.test.ts\n@@ -28,7 +28,8 @@ describe('orders', () => {\n   });\n \n   test('cancels a placed order', async () => {\n-    const [order] = await repo.listByCustomer('cust-7');\n+    const order = newOrder('cust-cancel', new Cart().add('MUG'));\n+    await repo.save(order);\n     await repo.cancel(order.id);\n     expect((await repo.findById(order.id))?.status).toBe('cancelled');\n   });\n",
-  "costUsd": 0.0431719,
-  "durationMs": 30361
+  "costUsd": 0.0422058,
+  "durationMs": 27856
 }

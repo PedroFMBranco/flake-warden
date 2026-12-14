@@ -10,18 +10,18 @@ It never merges anything, never deletes or skips a test, and never touches CI co
 
 ## Results
 
-Three eval runs on the demo suite, model Sonnet, each fix verified on 50 runs and then confirmed on 200 more in a fresh copy:
+Three eval runs on the demo suite at the same commit, model Sonnet. Each fix had to pass at least 50 runs of its test file in the agent's workspace and again in a fresh copy, and was then confirmed on 200 more:
 
 | Run | Miner found the expected signal | Agent outcome acceptable | Attempts | Cost | Time |
 |---|---|---|---|---|---|
-| [1](eval/results/README.md): census seeds 1-50 | 6 of 6 | 6 of 6: five test fixes, one handoff | 1 each | $0.30 | 3.0 min |
-| [2](eval/results-run2/README.md): fresh census, seeds 101-150 | 6 of 6 | 6 of 6: five test fixes, one handoff | 1 each | $0.29 | 2.8 min |
-| [3](eval/results-no-pattern/README.md): run 2's history, no pattern report given to the agent | 6 of 6 | 6 of 6: five test fixes, one product fix | 1 each | $0.29 | 2.8 min |
+| [1](eval/results/README.md): census seeds 1-50 | 6 of 6 | 6 of 6: five test fixes, one handoff | 1 each | $0.29 | 3.5 min |
+| [2](eval/results-run2/README.md): fresh census, seeds 101-150 | 6 of 6 | 6 of 6: five test fixes, one handoff | 1 each | $0.27 | 3.4 min |
+| [3](eval/results-no-pattern/README.md): run 2's history, no pattern report given to the agent | 6 of 6 | 6 of 6: five test fixes, one handoff | 1 each | $0.28 | 3.1 min |
 
 What these numbers say and what they don't:
 
 - Every test fix matches the answer key's expected fix: an await, a reset in `beforeEach`, a test that builds its own order, a frozen `Date`, an injected carrier stub.
-- The race in product code was handed off twice, with the right diagnosis and three ways to fix it, and fixed once in product code with a lock. Both are acceptable; patching the test would not have been.
+- The race in product code was handed off in all three runs, with the right diagnosis and the ways to fix it. In earlier runs on earlier code the agent twice fixed it in product code with a lock instead, which is also acceptable. Patching the test would not have been.
 - Run 3 shows the pattern report did not change the outcome or the cost here. The planted bugs are small enough to find by reading the code. Whether the miner saves an agent time on a real codebase is not measured yet.
 - Six textbook bugs in a 20-test suite are an easy eval. Treat this as proof that the loop works end to end, not as a fix rate for real projects.
 - The miner's own numbers over four censuses are in [docs/design.md](docs/design.md#pattern-miner): it misses the clock signal about one time in four.

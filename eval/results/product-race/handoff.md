@@ -1,6 +1,6 @@
 ## Needs a human: `demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two customers checking out together`
 
-flake-warden stopped: No changes made. The test correctly asserts that only one of two concurrent checkouts gets the last mug; the race is in reserve(). Fixing it needs a design choice between an in-process lock, an atomic conditional decrement or transaction in the Db interface, and all-or-nothing semantics across lines..
+flake-warden stopped: No changes made. The test is correct; the race is in reserve() in demo/src/inventory.ts. A fix needs a design choice (in-process lock vs atomic/conditional db operation or transaction, plus all-or-nothing handling of partial reservations), so I'm handing off. I ran the test once and it passed, so I did not reproduce the failure.
 
 ### Reproduce
 
@@ -8,7 +8,7 @@ flake-warden stopped: No changes made. The test correctly asserts that only one 
 npx vitest run demo/test/inventory.test.ts --sequence.shuffle
 ```
 
-Failed 13 of 50 runs, each with a new random test order.
+Failed 14 of 50 runs, each with a new random test order.
 
 ### Pattern report
 
@@ -16,29 +16,22 @@ demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two
 
 ### Attempts
 
-1. Changed nothing. No changes made. The test correctly asserts that only one of two concurrent checkouts gets the last mug; the race is in reserve(). Fixing it needs a design choice between an in-process lock, an atomic conditional decrement or transaction in the Db interface, and all-or-nothing semantics across lines. Result: the agent handed off.
+1. Changed nothing. No changes made. The test is correct; the race is in reserve() in demo/src/inventory.ts. A fix needs a design choice (in-process lock vs atomic/conditional db operation or transaction, plus all-or-nothing handling of partial reservations), so I'm handing off. I ran the test once and it passed, so I did not reproduce the failure. Result: the agent handed off.
 
 ### Remaining hypotheses, most likely first
 
-1. reserve() read-modify-write is not atomic; interleaving of the two concurrent reservations (random db latency) lets both see MUG=1 (demo/src/inventory.ts:27, demo/src/inventory.ts:29, demo/src/db.ts:15)
-2. Related issue: a partially failed reservation leaves earlier lines already decremented (no rollback), which any fix should address (demo/src/inventory.ts:26)
+1. Read-modify-write race in reserve(): available() then db.set() with awaits between them lets concurrent reservations oversell the same SKU (demo/src/inventory.ts:27, demo/src/inventory.ts:29)
+2. Random db latency (1-4ms) in createDb changes interleaving of the two reservations, which explains the intermittent failures and the absence of any pattern (demo/src/db.ts:15, demo/src/db.ts:17)
+3. reserve() is not all-or-nothing: earlier lines stay decremented when a later line throws OutOfStockError (demo/src/inventory.ts:26)
 
 ### Ruled out
 
-- Test order or shuffle dependence: each test builds its own createDb() and inventory, so there is no shared state
-- Test timeout or duration: the failure is an assertion on the result count, not a timeout
-- Test bug: the assertion correctly encodes the no-oversell requirement
+- Test-side bug: the test setup and assertion correctly express the required behaviour (only one of two checkouts gets the last mug)
+- Test order or duration dependence: each test builds its own createDb()/inventory, so no state is shared between tests
+- Reproduction: one shuffled run passed, so the failure was not reproduced locally
 
 ### Failures
 
-```
-expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2
-❯ demo/test/inventory.test.ts:41:61
-```
-```
-expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2
-❯ demo/test/inventory.test.ts:41:61
-```
 ```
 expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2
 ❯ demo/test/inventory.test.ts:41:61

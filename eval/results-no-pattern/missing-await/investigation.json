@@ -5,16 +5,18 @@
   "repro": {
     "command": "npx vitest run demo/test/orders.test.ts --sequence.shuffle",
     "runs": 50,
-    "failures": 22,
+    "failures": 21,
+    "verifyRuns": 50,
+    "verifyCapped": false,
     "samples": [
       {
-        "message": "expected undefined to deeply equal { id: 'ord-000002', …(5) }",
+        "message": "expected undefined to deeply equal { id: 'ord-000001', …(5) }",
         "stack": [
           "❯ demo/test/orders.test.ts:39:43"
         ]
       },
       {
-        "message": "expected undefined to deeply equal { id: 'ord-000003', …(5) }",
+        "message": "expected undefined to deeply equal { id: 'ord-000005', …(5) }",
         "stack": [
           "❯ demo/test/orders.test.ts:39:43"
         ]
@@ -34,30 +36,33 @@
     {
       "index": 1,
       "verified": true,
-      "reason": "passed 50 of 50 runs (before: failed 22 of 50)",
+      "reason": "passed 50 of 50 runs, then 50 of 50 in a fresh copy (before: failed 21 of 50)",
       "changedFiles": [
         "demo/test/orders.test.ts"
       ],
       "targetFailures": 0,
+      "verifyRuns": 50,
+      "confirmFailures": 0,
+      "confirmRuns": 50,
       "regressions": [],
-      "costUsd": 0.0385447,
+      "costUsd": 0.0426377,
       "deniedTools": [
-        "Bash: for i in $(seq 1 15); do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests \" ; done"
+        "Bash: for i in $(seq 1 15); do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"^\\s+Tests \"; done"
       ],
       "report": {
         "outcome": "fix",
         "where": "test",
-        "cause": "The test called repo.save(order) without awaiting it, so findById could run before the async write finished and return undefined.",
-        "summary": "Added the missing `await` to repo.save(order) in demo/test/orders.test.ts:38. The assertion is unchanged. One shuffled run passed; I could not run the 50-run loop in this sandbox.",
+        "cause": "The test called repo.save(order) without awaiting it, so findById could read before the db's randomly delayed (1-4ms) write completed.",
+        "summary": "Added the missing `await` to `repo.save(order)` in demo/test/orders.test.ts (line 38). One shuffled run passed 5/5 afterwards.",
         "hypotheses": [],
         "ruledOut": [
-          "Product code in demo/src/orders.ts: save and findById correctly return the db promises, so the repo is not at fault",
-          "Shared module-level repo state: the failing test uses its own unique order id, so other tests cannot clobber it"
+          "Product code: orders.ts and db.ts correctly return promises and the write is applied after its latency, so the repo is not at fault",
+          "Shared state between tests: ids come from a global sequence and are unique, so no collision explains the undefined result"
         ]
       }
     }
   ],
   "patch": "diff --git a/demo/test/orders.test.ts b/demo/test/orders.test.ts\nindex 57d3410..58895d9 100644\n--- a/demo/test/orders.test.ts\n+++ b/demo/test/orders.test.ts\n@@ -35,7 +35,7 @@ describe('orders', () => {\n \n   test('finds an order by id right after saving it', async () => {\n     const order = newOrder('cust-9', new Cart().add('MUG').add('CAP'));\n-    repo.save(order);\n+    await repo.save(order);\n     expect(await repo.findById(order.id)).toEqual(order);\n   });\n });\n",
-  "costUsd": 0.0385447,
-  "durationMs": 27464
+  "costUsd": 0.0426377,
+  "durationMs": 27890
 }

@@ -1,6 +1,6 @@
 ## Needs a human: `demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two customers checking out together`
 
-flake-warden stopped: Root cause is a check-then-act race in product code. A correct fix needs a design decision (in-process lock vs atomic compare-and-set/transaction in Db vs all-or-nothing reserve with rollback), so I stopped without changing anything. The test is correct and was not weakened.
+flake-warden stopped: No changes made. The race is in product code and the right fix (per-SKU locking, atomic/compare-and-set db operation, or transactions, plus all-or-nothing handling of multi-line reservations) is a design decision. I did not reproduce the failure: my single run passed 3 of 3, so the diagnosis comes from reading the code.
 
 ### Reproduce
 
@@ -8,7 +8,7 @@ flake-warden stopped: Root cause is a check-then-act race in product code. A cor
 npx vitest run demo/test/inventory.test.ts --sequence.shuffle
 ```
 
-Failed 8 of 50 runs, each with a new random test order.
+Failed 9 of 50 runs, each with a new random test order.
 
 ### Pattern report
 
@@ -16,19 +16,19 @@ demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two
 
 ### Attempts
 
-1. Changed nothing. Root cause is a check-then-act race in product code. A correct fix needs a design decision (in-process lock vs atomic compare-and-set/transaction in Db vs all-or-nothing reserve with rollback), so I stopped without changing anything. The test is correct and was not weakened. Result: the agent handed off.
+1. Changed nothing. No changes made. The race is in product code and the right fix (per-SKU locking, atomic/compare-and-set db operation, or transactions, plus all-or-nothing handling of multi-line reservations) is a design decision. I did not reproduce the failure: my single run passed 3 of 3, so the diagnosis comes from reading the code. Result: the agent handed off.
 
 ### Remaining hypotheses, most likely first
 
-1. reserve() reads availability then writes the decremented value in separate awaited db calls; concurrent reserves interleave and both pass the stock check for MUG. (demo/src/inventory.ts:27, demo/src/inventory.ts:29)
-2. Random db latency (1-4ms) in createDb determines whether the two reserves' MUG read/write overlap, making the race intermittent. (demo/src/db.ts:15, demo/src/db.ts:20, demo/src/db.ts:24)
-3. reserve is also not atomic across lines: a failure on a later line leaves earlier lines already decremented (no rollback), so the fix should cover this together with the race. (demo/src/inventory.ts:26)
+1. reserve() reads availability, checks it, then writes back across separate awaits; concurrent reserves interleave and oversell the last unit (demo/src/inventory.ts:27, demo/src/inventory.ts:29)
+2. Db has no atomic update or compare-and-set and adds random 1-4ms latency per call, which makes the interleaving non-deterministic (demo/src/db.ts:15, demo/src/db.ts:20, demo/src/db.ts:24)
+3. reserve is also not all-or-nothing: earlier lines stay deducted when a later line throws OutOfStockError (demo/src/inventory.ts:26)
 
 ### Ruled out
 
-- Test-order dependence: each test builds its own createDb()/inventory, so there is no shared state between tests
-- Test bug: the assertion correctly expects exactly one of two reservations of the last mug to fulfil
-- Timeout/duration cause: the test has no timing-dependent assertion; duration only reflects the random db latency
+- Test-order dependence: each test builds its own createDb()/inventory, so no state is shared between tests
+- Timeout or duration as a cause: the longer failing runs only reflect extra latency in the same race
+- Test bug: the assertion correctly expects exactly one of the two reservations to succeed
 
 ### Failures
 

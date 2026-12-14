@@ -1,14 +1,22 @@
 diff --git a/demo/test/stock.test.ts b/demo/test/stock.test.ts
-index a5cecf5..84c0ebf 100644
+index a5cecf5..a1e223b 100644
 --- a/demo/test/stock.test.ts
 +++ b/demo/test/stock.test.ts
-@@ -16,6 +16,9 @@ describe('stock', () => {
-   });
+@@ -1,4 +1,4 @@
+-import { describe, expect, test } from 'vitest';
++import { beforeEach, describe, expect, test } from 'vitest';
+ import {
+   InsufficientStockError,
+   lowStockAlerts,
+@@ -9,6 +9,11 @@ import {
+ } from '../src/stock.ts';
  
-   test('does not raise a low-stock alert after a regular sale', () => {
-+    // Module state is shared between tests; start from a known healthy level
-+    // (this also clears any low-stock flag left by earlier tests).
+ describe('stock', () => {
++  // Stock state is module-level and shared across tests; start each from a known level.
++  beforeEach(() => {
 +    setStockLevel('MUG', 6);
-     recordSale('MUG', 2);
-     expect(lowStockAlerts()).not.toContain('MUG');
-   });
++  });
++
+   test('lowers the stock level after a sale', () => {
+     const before = stockLevel('MUG');
+     recordSale('MUG', 1);

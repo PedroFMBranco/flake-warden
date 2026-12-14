@@ -5,7 +5,9 @@
   "repro": {
     "command": "npx vitest run demo/test/inventory.test.ts --sequence.shuffle",
     "runs": 50,
-    "failures": 6,
+    "failures": 11,
+    "verifyRuns": 50,
+    "verifyCapped": false,
     "samples": [
       {
         "message": "expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2",
@@ -27,37 +29,60 @@
       }
     ]
   },
-  "outcome": "fix-product",
-  "where": "product",
-  "handoffReason": "",
+  "outcome": "handoff",
+  "where": null,
+  "handoffReason": "Test is correct; the race is in demo/src/inventory.ts reserve(). Fixing it needs a concurrency design decision (lock vs atomic or conditional DB update vs transaction) plus a decision on rollback of partially reserved lines, so I stopped without changes. I did not reproduce the failure: one shuffled run passed, so the cause comes from code reading.",
   "attempts": [
     {
       "index": 1,
-      "verified": true,
-      "reason": "passed 50 of 50 runs (before: failed 6 of 50)",
-      "changedFiles": [
-        "demo/src/inventory.ts"
-      ],
-      "targetFailures": 0,
+      "verified": false,
+      "reason": "the agent handed off",
+      "changedFiles": [],
+      "targetFailures": null,
+      "verifyRuns": null,
+      "confirmFailures": null,
+      "confirmRuns": null,
       "regressions": [],
-      "costUsd": 0.05066170000000001,
+      "costUsd": 0.0496424,
       "deniedTools": [
-        "Bash: for i in $(seq 1 30); do npx vitest run demo/test/inventory.test.ts --sequence.shuffle 2>&1 | grep -E \"^\\s+Tests \" ; done | sort | uniq -c"
+        "Bash: DEMO_SEED=1 npx vitest run demo/test/inventory.test.ts --sequence.shuffle 2>&1 | tail -15; for i in 1 2 3 4 5 6; do npx vitest run demo/test/inventory.test.ts -t \"last mug\" 2>&1 | grep -E \"Tests \"; done"
       ],
       "report": {
-        "outcome": "fix",
+        "outcome": "handoff",
         "where": "product",
-        "cause": "inventory.reserve did a non-atomic read-check-write across awaited DB round trips, so two concurrent reserves could both see the last mug in stock.",
-        "summary": "Serialized reserve and receive through a per-inventory promise queue in demo/src/inventory.ts. The test is unchanged. One shuffled run passes; I could not loop 50 runs.",
-        "hypotheses": [],
+        "cause": "inventory.reserve does a non-atomic read-check-write per SKU, so two concurrent reservations can both read MUG=1 under random DB latency and both succeed.",
+        "summary": "Test is correct; the race is in demo/src/inventory.ts reserve(). Fixing it needs a concurrency design decision (lock vs atomic or conditional DB update vs transaction) plus a decision on rollback of partially reserved lines, so I stopped without changes. I did not reproduce the failure: one shuffled run passed, so the cause comes from code reading.",
+        "hypotheses": [
+          {
+            "text": "Lost update: both reserves read MUG=1 before either writes 0, because reserve is read-check-write across awaits with random 1-4ms DB latency.",
+            "files": [
+              "demo/src/inventory.ts:27",
+              "demo/src/inventory.ts:29",
+              "demo/src/db.ts:20"
+            ]
+          },
+          {
+            "text": "Related defect: reserve is not atomic across lines, so a failed reservation leaves earlier lines decremented (no rollback).",
+            "files": [
+              "demo/src/inventory.ts:26"
+            ]
+          },
+          {
+            "text": "receive() has the same read-modify-write race if called concurrently.",
+            "files": [
+              "demo/src/inventory.ts:22"
+            ]
+          }
+        ],
         "ruledOut": [
-          "test-side problem: the test correctly asserts that exactly one concurrent reservation succeeds",
-          "db.ts: the latency is simulated and works as intended; it only widens the race window"
+          "Test order/shuffle dependence: each test builds its own inventory and db",
+          "Test assertion being wrong: expecting exactly one fulfilled reservation is the correct behavior",
+          "Shared state between tests: createDb creates a fresh Map per call (the latency PRNG is shared but only affects timing)"
         ]
       }
     }
   ],
-  "patch": "diff --git a/demo/src/inventory.ts b/demo/src/inventory.ts\nindex cb88163..b225b39 100644\n--- a/demo/src/inventory.ts\n+++ b/demo/src/inventory.ts\n@@ -15,19 +15,32 @@ export function createInventory(db: Db) {\n     return (await db.get<number>(key(sku))) ?? 0;\n   }\n \n+  // Read-check-write spans several awaited DB round trips, so mutations must\n+  // not interleave. Serialize them through a queue.\n+  let queue: Promise<unknown> = Promise.resolve();\n+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {\n+    const run = queue.then(fn, fn);\n+    queue = run.catch(() => {});\n+    return run;\n+  }\n+\n   return {\n     available,\n \n-    async receive(sku: string, quantity: number): Promise<void> {\n-      await db.set(key(sku), (await available(sku)) + quantity);\n+    receive(sku: string, quantity: number): Promise<void> {\n+      return exclusive(async () => {\n+        await db.set(key(sku), (await available(sku)) + quantity);\n+      });\n     },\n \n-    async reserve(lines: CartLine[]): Promise<void> {\n-      for (const line of lines) {\n-        const onHand = await available(line.sku);\n-        if (onHand < line.quantity) throw new OutOfStockError(line.sku);\n-        await db.set(key(line.sku), onHand - line.quantity);\n-      }\n+    reserve(lines: CartLine[]): Promise<void> {\n+      return exclusive(async () => {\n+        for (const line of lines) {\n+          const onHand = await available(line.sku);\n+          if (onHand < line.quantity) throw new OutOfStockError(line.sku);\n+          await db.set(key(line.sku), onHand - line.quantity);\n+        }\n+      });\n     },\n   };\n }\n",
-  "costUsd": 0.05066170000000001,
-  "durationMs": 28023
+  "patch": null,
+  "costUsd": 0.0496424,
+  "durationMs": 24920
 }

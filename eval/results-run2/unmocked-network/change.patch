@@ -1,17 +1,16 @@
 diff --git a/demo/test/shipping.test.ts b/demo/test/shipping.test.ts
-index cd706d3..4e99816 100644
+index cd706d3..5ab0f5d 100644
 --- a/demo/test/shipping.test.ts
 +++ b/demo/test/shipping.test.ts
-@@ -28,8 +28,10 @@ describe('shipping', () => {
+@@ -28,7 +28,10 @@ describe('shipping', () => {
  
    test('quotes a domestic parcel by weight', async () => {
      const parcel = { weightGrams: 470, country: 'PT' };
 -    expect(await createShippingQuoter().quote(parcel)).toEqual({
--      cents: carrierPrice(parcel),
-+    // Answer instantly: the default source has a simulated 15-65 ms latency that races the 50 ms timeout.
++    // Inject a prompt carrier: the default source sleeps 15-65 ms against a 50 ms
++    // timeout, so it would sometimes legitimately fall back to the flat rate.
 +    const quoter = createShippingQuoter({ rateSource: async (p) => carrierPrice(p) });
 +    expect(await quoter.quote(parcel)).toEqual({
-+      cents: 625,
+       cents: carrierPrice(parcel),
        source: 'carrier',
      });
-   });

@@ -1,13 +1,12 @@
 diff --git a/demo/test/rate-limit.test.ts b/demo/test/rate-limit.test.ts
-index 0160a0b..13355ec 100644
+index 0160a0b..41ed6c0 100644
 --- a/demo/test/rate-limit.test.ts
 +++ b/demo/test/rate-limit.test.ts
-@@ -19,6 +19,10 @@ afterEach(() => {
+@@ -19,6 +19,9 @@ afterEach(() => {
  
  describe('rate limit', () => {
    test('rejects the fourth request from a customer within one window', async () => {
-+    // Freeze the clock so a real window boundary cannot fall between calls
-+    // while the db round trips are in flight.
++    // Freeze Date so DB latency cannot carry the calls across a window boundary.
 +    vi.useFakeTimers({ toFake: ['Date'] });
 +    vi.setSystemTime(new Date('2026-03-01T10:00:00.000Z'));
      const lookup = limitedLookup(3, 50);

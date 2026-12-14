@@ -5,7 +5,9 @@
   "repro": {
     "command": "npx vitest run demo/test/shipping.test.ts --sequence.shuffle",
     "runs": 50,
-    "failures": 12,
+    "failures": 20,
+    "verifyRuns": 50,
+    "verifyCapped": false,
     "samples": [
       {
         "message": "expected { cents: 795, source: 'flat' } to deeply equal { cents: 625, source: 'carrier' }",
@@ -34,39 +36,43 @@
     {
       "index": 1,
       "verified": true,
-      "reason": "passed 50 of 50 runs (before: failed 12 of 50)",
+      "reason": "passed 50 of 50 runs, then 50 of 50 in a fresh copy (before: failed 20 of 50)",
       "changedFiles": [
         "demo/test/shipping.test.ts"
       ],
       "targetFailures": 0,
+      "verifyRuns": 50,
+      "confirmFailures": 0,
+      "confirmRuns": 50,
       "regressions": [],
-      "costUsd": 0.0494816,
+      "costUsd": 0.057550800000000006,
       "deniedTools": [
-        "Bash: for i in 1 2 3 4 5 6 7 8; do npx vitest run demo/test/shipping.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests \"; done"
+        "Bash: for s in 1 2 3 4 5 6; do DEMO_SEED=$s npx vitest run demo/test/shipping.test.ts 2>&1 | grep -E \"Tests \"; done",
+        "Bash: for i in 1 2 3 4 5 6 7 8 9 10 11 12; do npx vitest run demo/test/shipping.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests \"; done"
       ],
       "report": {
         "outcome": "fix",
         "where": "test",
-        "cause": "The test used the real fetchCarrierRate, which sleeps a random 15-65 ms, so it raced the quoter's 50 ms timeout and sometimes got the flat rate.",
-        "summary": "In demo/test/shipping.test.ts, the 'quotes a domestic parcel by weight' test now injects a deterministic rateSource (async p => carrierPrice(p)). The assertion is unchanged. The file passed on one shuffled run; I did not reproduce the failure beforehand or repeat the run 50 times.",
+        "cause": "The test used the default simulated carrier with a random 15-65 ms delay against a 50 ms quoter timeout, so it got the flat-rate fallback whenever the delay exceeded 50 ms.",
+        "summary": "Injected a deterministic rateSource (async p => carrierPrice(p)) in the 'quotes a domestic parcel by weight' test; the assertion is unchanged. It reproduced the failure before the change and passed on one shuffled run after it.",
         "hypotheses": [
           {
-            "text": "Random simulated carrier latency (15-65 ms) exceeds the 50 ms default timeout and triggers the flat-rate fallback",
+            "text": "Random simulated carrier latency (15-65 ms) exceeds the 50 ms default timeout, triggering the flat-rate fallback",
             "files": [
               "demo/src/carrier.ts:18",
-              "demo/src/shipping.ts:32"
+              "demo/src/shipping.ts:32",
+              "demo/test/shipping.test.ts:31"
             ]
           }
         ],
         "ruledOut": [
-          "Product timeout/fallback logic is behaving as designed and is covered by the slow-carrier test",
-          "carrierPrice weight calculation is deterministic and correct",
-          "Test-order dependence: no shared state affects this test other than the seeded delay stream"
+          "Test order or shared state between tests: the failure is explained by the timeout race alone, and the test does not depend on other tests",
+          "Product logic bug in carrierPrice or the timeout fallback: both behave as designed"
         ]
       }
     }
   ],
-  "patch": "diff --git a/demo/test/shipping.test.ts b/demo/test/shipping.test.ts\nindex cd706d3..d893f57 100644\n--- a/demo/test/shipping.test.ts\n+++ b/demo/test/shipping.test.ts\n@@ -28,7 +28,9 @@ describe('shipping', () => {\n \n   test('quotes a domestic parcel by weight', async () => {\n     const parcel = { weightGrams: 470, country: 'PT' };\n-    expect(await createShippingQuoter().quote(parcel)).toEqual({\n+    // Inject an instant carrier so the simulated 15-65 ms latency can't race the 50 ms timeout.\n+    const quoter = createShippingQuoter({ rateSource: async (p) => carrierPrice(p) });\n+    expect(await quoter.quote(parcel)).toEqual({\n       cents: carrierPrice(parcel),\n       source: 'carrier',\n     });\n",
-  "costUsd": 0.0494816,
-  "durationMs": 30920
+  "patch": "diff --git a/demo/test/shipping.test.ts b/demo/test/shipping.test.ts\nindex cd706d3..cae2907 100644\n--- a/demo/test/shipping.test.ts\n+++ b/demo/test/shipping.test.ts\n@@ -28,7 +28,8 @@ describe('shipping', () => {\n \n   test('quotes a domestic parcel by weight', async () => {\n     const parcel = { weightGrams: 470, country: 'PT' };\n-    expect(await createShippingQuoter().quote(parcel)).toEqual({\n+    const quoter = createShippingQuoter({ rateSource: async (p) => carrierPrice(p) });\n+    expect(await quoter.quote(parcel)).toEqual({\n       cents: carrierPrice(parcel),\n       source: 'carrier',\n     });\n",
+  "costUsd": 0.057550800000000006,
+  "durationMs": 33992
 }

@@ -5,7 +5,9 @@
   "repro": {
     "command": "npx vitest run demo/test/rate-limit.test.ts --sequence.shuffle",
     "runs": 50,
-    "failures": 8,
+    "failures": 10,
+    "verifyRuns": 54,
+    "verifyCapped": false,
     "samples": [
       {
         "message": "promise resolved \"undefined\" instead of rejecting",
@@ -34,30 +36,34 @@
     {
       "index": 1,
       "verified": true,
-      "reason": "passed 50 of 50 runs (before: failed 8 of 50)",
+      "reason": "passed 54 of 54 runs, then 54 of 54 in a fresh copy (before: failed 10 of 50)",
       "changedFiles": [
         "demo/test/rate-limit.test.ts"
       ],
       "targetFailures": 0,
+      "verifyRuns": 54,
+      "confirmFailures": 0,
+      "confirmRuns": 54,
       "regressions": [],
-      "costUsd": 0.0433114,
+      "costUsd": 0.0501124,
       "deniedTools": [
-        "Bash: fails=0; for i in $(seq 1 30); do npx vitest run demo/test/rate-limit.test.ts --sequence.shuffle >/dev/null 2>&1 || fails=$((fails+1)); done; echo fails=$fails"
+        "Bash: fails=0; for i in $(seq 1 30); do npx vitest run demo/test/rate-limit.test.ts --sequence.shuffle >/dev/null 2>&1 || fails=$((fails+1)); done; echo fails=$fails",
+        "Bash: for i in $(seq 1 30); do npx vitest run demo/test/rate-limit.test.ts --sequence.shuffle >/dev/null 2>&1 || echo FAIL; done; echo done"
       ],
       "report": {
         "outcome": "fix",
         "where": "test",
-        "cause": "The test used a real 50ms epoch-aligned fixed window while db latency (1-4ms per call) let the four requests straddle a window boundary, resetting the count.",
-        "summary": "Froze Date via vi.useFakeTimers({toFake:['Date']}) and setSystemTime in the failing test so all requests fall in one window; assertion unchanged. One shuffled run passed; a repeated-run check was not possible.",
+        "cause": "The test used real wall-clock time with a 50ms epoch-aligned fixed window, so DB latency across three awaited calls could cross a window boundary and reset the counter.",
+        "summary": "Pinned Date with vi.useFakeTimers({toFake:['Date']}) and a fixed system time in the test, so no window boundary can fall between calls. The assertion is unchanged. One shuffled run passed; a repeated-run loop was not possible in this environment.",
         "hypotheses": [],
         "ruledOut": [
-          "Product bug in rate-limit.ts: fixed-window behavior is documented and intended",
-          "Test-order dependence: each test creates its own limiter, and the db is not shared state for counts"
+          "Product bug in rate-limit.ts: the fixed-window logic is correct and is behaving as designed",
+          "Test-order dependence: each test creates its own limiter and customer id, so there is no shared state"
         ]
       }
     }
   ],
-  "patch": "diff --git a/demo/test/rate-limit.test.ts b/demo/test/rate-limit.test.ts\nindex 0160a0b..61f9cbc 100644\n--- a/demo/test/rate-limit.test.ts\n+++ b/demo/test/rate-limit.test.ts\n@@ -19,6 +19,10 @@ afterEach(() => {\n \n describe('rate limit', () => {\n   test('rejects the fourth request from a customer within one window', async () => {\n+    // Windows are aligned to the epoch; freeze Date so the db latency cannot\n+    // carry the requests across a window boundary.\n+    vi.useFakeTimers({ toFake: ['Date'] });\n+    vi.setSystemTime(new Date('2026-03-01T10:00:00.000Z'));\n     const lookup = limitedLookup(3, 50);\n     for (const sku of ['MUG', 'TEE', 'CAP']) await lookup('cust-1', sku);\n     await expect(lookup('cust-1', 'POSTER')).rejects.toThrow(RateLimitError);\n",
-  "costUsd": 0.0433114,
-  "durationMs": 24734
+  "patch": "diff --git a/demo/test/rate-limit.test.ts b/demo/test/rate-limit.test.ts\nindex 0160a0b..1c96ca0 100644\n--- a/demo/test/rate-limit.test.ts\n+++ b/demo/test/rate-limit.test.ts\n@@ -19,6 +19,10 @@ afterEach(() => {\n \n describe('rate limit', () => {\n   test('rejects the fourth request from a customer within one window', async () => {\n+    // Freeze Date so a real window boundary cannot fall between the calls\n+    // (the db latency is real; only the clock is pinned).\n+    vi.useFakeTimers({ toFake: ['Date'] });\n+    vi.setSystemTime(new Date('2026-03-01T10:00:00.000Z'));\n     const lookup = limitedLookup(3, 50);\n     for (const sku of ['MUG', 'TEE', 'CAP']) await lookup('cust-1', sku);\n     await expect(lookup('cust-1', 'POSTER')).rejects.toThrow(RateLimitError);\n",
+  "costUsd": 0.0501124,
+  "durationMs": 35275
 }

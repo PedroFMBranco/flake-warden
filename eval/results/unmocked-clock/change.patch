@@ -1,15 +1,15 @@
 diff --git a/demo/test/rate-limit.test.ts b/demo/test/rate-limit.test.ts
-index 0160a0b..e6ba8de 100644
+index 0160a0b..c70d0c0 100644
 --- a/demo/test/rate-limit.test.ts
 +++ b/demo/test/rate-limit.test.ts
 @@ -19,6 +19,10 @@ afterEach(() => {
  
  describe('rate limit', () => {
    test('rejects the fourth request from a customer within one window', async () => {
-+    // Freeze Date (db latency still uses real timers) so a window boundary
-+    // cannot fall between the requests.
++    // Pin the clock (Date only, so db latency timers still run) so the calls
++    // cannot straddle an epoch-aligned window boundary.
 +    vi.useFakeTimers({ toFake: ['Date'] });
-+    vi.setSystemTime(new Date('2026-03-01T10:00:00.000Z'));
++    vi.setSystemTime(new Date('2026-03-01T10:00:00.010Z'));
      const lookup = limitedLookup(3, 50);
      for (const sku of ['MUG', 'TEE', 'CAP']) await lookup('cust-1', sku);
      await expect(lookup('cust-1', 'POSTER')).rejects.toThrow(RateLimitError);

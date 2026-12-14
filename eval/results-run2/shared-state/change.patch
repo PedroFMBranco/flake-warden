@@ -1,5 +1,5 @@
 diff --git a/demo/test/stock.test.ts b/demo/test/stock.test.ts
-index a5cecf5..864a975 100644
+index a5cecf5..69425a7 100644
 --- a/demo/test/stock.test.ts
 +++ b/demo/test/stock.test.ts
 @@ -1,4 +1,4 @@
@@ -12,8 +12,8 @@ index a5cecf5..864a975 100644
  } from '../src/stock.ts';
  
  describe('stock', () => {
-+  // Module state is shared across tests; restore starting levels (this also
-+  // clears any low-stock flags) so results don't depend on test order.
++  // The stock module keeps its state at module level, so restore the
++  // starting levels (which also clears their low-stock flags) for each test.
 +  beforeEach(() => {
 +    setStockLevel('MUG', 6);
 +    setStockLevel('CAP', 8);

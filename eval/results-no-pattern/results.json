@@ -19,8 +19,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.0385447,
-    "minutes": 0.4577333333333333
+    "verifyRuns": 50,
+    "costUsd": 0.0426377,
+    "minutes": 0.4648333333333333
   },
   {
     "cause": "shared-state",
@@ -42,8 +43,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.056320199999999994,
-    "minutes": 0.5661666666666667
+    "verifyRuns": 50,
+    "costUsd": 0.048314800000000005,
+    "minutes": 0.582
   },
   {
     "cause": "order-dependence",
@@ -65,8 +67,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.05006309999999999,
-    "minutes": 0.44405
+    "verifyRuns": 50,
+    "costUsd": 0.034240999999999994,
+    "minutes": 0.46018333333333333
   },
   {
     "cause": "unmocked-clock",
@@ -88,8 +91,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.0433114,
-    "minutes": 0.41223333333333334
+    "verifyRuns": 54,
+    "costUsd": 0.0501124,
+    "minutes": 0.5879166666666666
   },
   {
     "cause": "unmocked-network",
@@ -111,8 +115,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.048243400000000006,
-    "minutes": 0.44725
+    "verifyRuns": 50,
+    "costUsd": 0.052450300000000005,
+    "minutes": 0.5450333333333334
   },
   {
     "cause": "product-race",
@@ -125,16 +130,14 @@
       "summary": "demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two customers checking out together failed 5 of 50 runs. No pattern found: none of 14 hypotheses (tests that ran before it in its file, its duration, the phase of its start time) separated failed from passed runs at corrected p < 0.01. The closest call (duration-near-timeout, corrected p = 0.256): Failed runs took 39.9 ms to 44.8 ms, passed runs 28.8 ms to 48.3 ms; 5 of 5 failures took 39.9 ms or more, and 32 of 45 passes took less. Work from the failure messages and stack traces."
     },
     "minerCorrect": true,
-    "outcome": "fix-product",
-    "where": "product",
+    "outcome": "handoff",
+    "where": null,
     "outcomeAcceptable": true,
-    "fixInRightPlace": true,
-    "confirmed": {
-      "runs": 200,
-      "failures": 0
-    },
+    "fixInRightPlace": null,
+    "confirmed": null,
     "attempts": 1,
-    "costUsd": 0.05066170000000001,
-    "minutes": 0.46705
+    "verifyRuns": 50,
+    "costUsd": 0.0496424,
+    "minutes": 0.41533333333333333
   }
 ]

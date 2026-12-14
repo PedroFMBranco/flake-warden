@@ -19,8 +19,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.0436287,
-    "minutes": 0.4504166666666667
+    "verifyRuns": 50,
+    "costUsd": 0.04351680000000001,
+    "minutes": 0.49406666666666665
   },
   {
     "cause": "shared-state",
@@ -42,8 +43,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.0545613,
-    "minutes": 0.5122833333333333
+    "verifyRuns": 54,
+    "costUsd": 0.04671019999999999,
+    "minutes": 0.5352833333333333
   },
   {
     "cause": "order-dependence",
@@ -65,8 +67,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.0431719,
-    "minutes": 0.5060166666666667
+    "verifyRuns": 50,
+    "costUsd": 0.0422058,
+    "minutes": 0.46426666666666666
   },
   {
     "cause": "unmocked-clock",
@@ -88,8 +91,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.0523383,
-    "minutes": 0.47236666666666666
+    "verifyRuns": 184,
+    "costUsd": 0.04589909999999999,
+    "minutes": 0.8689666666666667
   },
   {
     "cause": "unmocked-network",
@@ -111,8 +115,9 @@
       "failures": 0
     },
     "attempts": 1,
-    "costUsd": 0.051703,
-    "minutes": 0.4456333333333333
+    "verifyRuns": 50,
+    "costUsd": 0.057273500000000005,
+    "minutes": 0.6592
   },
   {
     "cause": "product-race",
@@ -131,7 +136,8 @@
     "fixInRightPlace": null,
     "confirmed": null,
     "attempts": 1,
-    "costUsd": 0.0422813,
-    "minutes": 0.4142
+    "verifyRuns": 67,
+    "costUsd": 0.0389686,
+    "minutes": 0.38403333333333334
   }
 ]

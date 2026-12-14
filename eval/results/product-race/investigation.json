@@ -5,7 +5,9 @@
   "repro": {
     "command": "npx vitest run demo/test/inventory.test.ts --sequence.shuffle",
     "runs": 50,
-    "failures": 13,
+    "failures": 14,
+    "verifyRuns": 50,
+    "verifyCapped": false,
     "samples": [
       {
         "message": "expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2",
@@ -29,7 +31,7 @@
   },
   "outcome": "handoff",
   "where": null,
-  "handoffReason": "No changes made. The test correctly asserts that only one of two concurrent checkouts gets the last mug; the race is in reserve(). Fixing it needs a design choice between an in-process lock, an atomic conditional decrement or transaction in the Db interface, and all-or-nothing semantics across lines.",
+  "handoffReason": "No changes made. The test is correct; the race is in reserve() in demo/src/inventory.ts. A fix needs a design choice (in-process lock vs atomic/conditional db operation or transaction, plus all-or-nothing handling of partial reservations), so I'm handing off. I ran the test once and it passed, so I did not reproduce the failure.",
   "attempts": [
     {
       "index": 1,
@@ -37,39 +39,48 @@
       "reason": "the agent handed off",
       "changedFiles": [],
       "targetFailures": null,
+      "verifyRuns": null,
+      "confirmFailures": null,
+      "confirmRuns": null,
       "regressions": [],
-      "costUsd": 0.037854,
+      "costUsd": 0.0437182,
       "deniedTools": [],
       "report": {
         "outcome": "handoff",
         "where": "product",
-        "cause": "Inventory.reserve does a non-atomic read-check-write on stock across awaited db calls with random 1-4ms latency, so two concurrent reservations can both read MUG=1 and both succeed.",
-        "summary": "No changes made. The test correctly asserts that only one of two concurrent checkouts gets the last mug; the race is in reserve(). Fixing it needs a design choice between an in-process lock, an atomic conditional decrement or transaction in the Db interface, and all-or-nothing semantics across lines.",
+        "cause": "inventory.reserve does a non-atomic read-check-write per SKU across awaits, so two concurrent reservations can both read MUG=1 (db latency is random 1-4ms) and both succeed.",
+        "summary": "No changes made. The test is correct; the race is in reserve() in demo/src/inventory.ts. A fix needs a design choice (in-process lock vs atomic/conditional db operation or transaction, plus all-or-nothing handling of partial reservations), so I'm handing off. I ran the test once and it passed, so I did not reproduce the failure.",
         "hypotheses": [
           {
-            "text": "reserve() read-modify-write is not atomic; interleaving of the two concurrent reservations (random db latency) lets both see MUG=1",
+            "text": "Read-modify-write race in reserve(): available() then db.set() with awaits between them lets concurrent reservations oversell the same SKU",
             "files": [
               "demo/src/inventory.ts:27",
-              "demo/src/inventory.ts:29",
-              "demo/src/db.ts:15"
+              "demo/src/inventory.ts:29"
             ]
           },
           {
-            "text": "Related issue: a partially failed reservation leaves earlier lines already decremented (no rollback), which any fix should address",
+            "text": "Random db latency (1-4ms) in createDb changes interleaving of the two reservations, which explains the intermittent failures and the absence of any pattern",
+            "files": [
+              "demo/src/db.ts:15",
+              "demo/src/db.ts:17"
+            ]
+          },
+          {
+            "text": "reserve() is not all-or-nothing: earlier lines stay decremented when a later line throws OutOfStockError",
             "files": [
               "demo/src/inventory.ts:26"
             ]
           }
         ],
         "ruledOut": [
-          "Test order or shuffle dependence: each test builds its own createDb() and inventory, so there is no shared state",
-          "Test timeout or duration: the failure is an assertion on the result count, not a timeout",
-          "Test bug: the assertion correctly encodes the no-oversell requirement"
+          "Test-side bug: the test setup and assertion correctly express the required behaviour (only one of two checkouts gets the last mug)",
+          "Test order or duration dependence: each test builds its own createDb()/inventory, so no state is shared between tests",
+          "Reproduction: one shuffled run passed, so the failure was not reproduced locally"
         ]
       }
     }
   ],
   "patch": null,
-  "costUsd": 0.037854,
-  "durationMs": 23968
+  "costUsd": 0.0437182,
+  "durationMs": 26712
 }

@@ -5,22 +5,24 @@
   "repro": {
     "command": "npx vitest run demo/test/stock.test.ts --sequence.shuffle",
     "runs": 50,
-    "failures": 19,
+    "failures": 10,
+    "verifyRuns": 54,
+    "verifyCapped": false,
     "samples": [
       {
-        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
-        "stack": [
-          "❯ demo/test/stock.test.ts:20:34"
-        ]
-      },
-      {
-        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
-        "stack": [
-          "❯ demo/test/stock.test.ts:20:34"
-        ]
-      },
-      {
         "message": "expected [ 'MUG' ] to not include 'MUG'",
+        "stack": [
+          "❯ demo/test/stock.test.ts:20:34"
+        ]
+      },
+      {
+        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
+        "stack": [
+          "❯ demo/test/stock.test.ts:20:34"
+        ]
+      },
+      {
+        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
         "stack": [
           "❯ demo/test/stock.test.ts:20:34"
         ]
@@ -34,30 +36,42 @@
     {
       "index": 1,
       "verified": true,
-      "reason": "passed 50 of 50 runs (before: failed 19 of 50)",
+      "reason": "passed 54 of 54 runs, then 54 of 54 in a fresh copy (before: failed 10 of 50)",
       "changedFiles": [
         "demo/test/stock.test.ts"
       ],
       "targetFailures": 0,
+      "verifyRuns": 54,
+      "confirmFailures": 0,
+      "confirmRuns": 54,
       "regressions": [],
-      "costUsd": 0.0545613,
+      "costUsd": 0.04671019999999999,
       "deniedTools": [
-        "Bash: for i in $(seq 1 15); do npx vitest run demo/test/stock.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests \"; done"
+        "Bash: for i in $(seq 1 25); do npx vitest run demo/test/stock.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests .*failed\" ; done; echo done"
       ],
       "report": {
         "outcome": "fix",
         "where": "test",
-        "cause": "Tests share module-level stock levels and low-stock flags in demo/src/stock.ts, so earlier MUG sales (e.g. the daily-report test) push MUG to the low-stock threshold before the no-alert test runs.",
-        "summary": "Added a beforeEach in demo/test/stock.test.ts that resets MUG to 6 and CAP to 8 via setStockLevel, which also clears low-stock flags; assertions unchanged. Four shuffled runs, including seeds 1 and 2, all passed.",
-        "hypotheses": [],
+        "cause": "Tests share module-level stock state in stock.ts, so earlier sales of MUG (and a CAP low-stock flag) leak into the alert test depending on shuffle order.",
+        "summary": "Added a beforeEach in demo/test/stock.test.ts that resets MUG to 6 and CAP to 8 via setStockLevel, which also clears their low-stock flags. Assertions are unchanged. One shuffled run passed; I did not repeat the 50-run check.",
+        "hypotheses": [
+          {
+            "text": "Shared mutable module state in stock.ts leaks between tests",
+            "files": [
+              "demo/src/stock.ts:15",
+              "demo/src/stock.ts:22",
+              "demo/test/stock.test.ts:20"
+            ]
+          }
+        ],
         "ruledOut": [
-          "Timing or duration as an independent cause: failures come from state accumulation, and the duration correlation is probably incidental",
-          "Product-code bug: recordSale and lowStockAlerts behave as designed; only the test's isolation was missing"
+          "Duration correlation is a side effect of order, not a cause",
+          "Timing or async issues: the code is fully synchronous"
         ]
       }
     }
   ],
-  "patch": "diff --git a/demo/test/stock.test.ts b/demo/test/stock.test.ts\nindex a5cecf5..864a975 100644\n--- a/demo/test/stock.test.ts\n+++ b/demo/test/stock.test.ts\n@@ -1,4 +1,4 @@\n-import { describe, expect, test } from 'vitest';\n+import { beforeEach, describe, expect, test } from 'vitest';\n import {\n   InsufficientStockError,\n   lowStockAlerts,\n@@ -9,6 +9,13 @@ import {\n } from '../src/stock.ts';\n \n describe('stock', () => {\n+  // Module state is shared across tests; restore starting levels (this also\n+  // clears any low-stock flags) so results don't depend on test order.\n+  beforeEach(() => {\n+    setStockLevel('MUG', 6);\n+    setStockLevel('CAP', 8);\n+  });\n+\n   test('lowers the stock level after a sale', () => {\n     const before = stockLevel('MUG');\n     recordSale('MUG', 1);\n",
-  "costUsd": 0.0545613,
-  "durationMs": 30737
+  "patch": "diff --git a/demo/test/stock.test.ts b/demo/test/stock.test.ts\nindex a5cecf5..69425a7 100644\n--- a/demo/test/stock.test.ts\n+++ b/demo/test/stock.test.ts\n@@ -1,4 +1,4 @@\n-import { describe, expect, test } from 'vitest';\n+import { beforeEach, describe, expect, test } from 'vitest';\n import {\n   InsufficientStockError,\n   lowStockAlerts,\n@@ -9,6 +9,13 @@ import {\n } from '../src/stock.ts';\n \n describe('stock', () => {\n+  // The stock module keeps its state at module level, so restore the\n+  // starting levels (which also clears their low-stock flags) for each test.\n+  beforeEach(() => {\n+    setStockLevel('MUG', 6);\n+    setStockLevel('CAP', 8);\n+  });\n+\n   test('lowers the stock level after a sale', () => {\n     const before = stockLevel('MUG');\n     recordSale('MUG', 1);\n",
+  "costUsd": 0.04671019999999999,
+  "durationMs": 32117
 }
