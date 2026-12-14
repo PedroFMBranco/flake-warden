@@ -142,6 +142,8 @@ test('an investigation shows a verified fix with its files, or a handoff with it
 
   const none = renderHtmlReport({ ...base, detection: d });
   assert.doesNotMatch(none, /Investigation|none yet/);
+  const stale = renderHtmlReport({ ...base, detection: d, investigations: [{ result: { testId: 'a.test.ts :: no longer flaky', outcome: 'handoff', where: null, handoffReason: 'x', costUsd: 0 } }] });
+  assert.doesNotMatch(stale, /Investigation|none yet/, 'a result for a test that is no longer flaky adds no column');
 });
 
 test('the eval section lists each cause, and is left out without eval rows', () => {

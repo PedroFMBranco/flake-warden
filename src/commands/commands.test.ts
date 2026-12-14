@@ -83,6 +83,7 @@ test('report --html writes report.html next to summary.md in a dry run, with pat
   assert.match(page, /<li data-test="a\.test\.ts :: always red">/);
   assert.match(page, /wobbles failed 10 of 30 runs\./, 'the miner ran on the census history');
   assert.match(page, /issue <span>#\d+<\/span>/, 'a dry-run issue is named but not linked');
+  assert.doesNotMatch(page, /at commit/, 'a census names no commit');
 });
 
 test('quarantine refuses below level quarantine, and does nothing when switched off', () => {

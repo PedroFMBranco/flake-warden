@@ -17,9 +17,6 @@ export interface HistoryRecord {
   failure?: Failure;
 }
 
-/** Census runs test the working tree, not a commit. */
-export const CENSUS_COMMIT = 'working-tree';
-
 // Census runs have no commits and no re-runs: every run is attempt 1 of its own job on one working tree.
 export function runsFromHistory(records: HistoryRecord[]): Run[] {
   return [...Map.groupBy(records, (r) => r.runIndex)].map(([runIndex, tests]) => {
@@ -28,7 +25,7 @@ export function runsFromHistory(records: HistoryRecord[]): Run[] {
     return {
       runId: `census-${runIndex}`,
       attempt: 1,
-      commit: CENSUS_COMMIT,
+      commit: 'working-tree',
       startedAt: new Date(Math.min(...starts)).toISOString(),
       durationMs: Math.max(...ends) - Math.min(...starts),
       tests: tests.map(({ testId, outcome, durationMs, failure }) => ({ testId, outcome, durationMs, ...(failure ? { failure } : {}) })),

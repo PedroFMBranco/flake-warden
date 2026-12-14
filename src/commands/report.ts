@@ -8,7 +8,6 @@ import { reportInput } from '../html/load.ts';
 import { renderHtmlReport } from '../html/report.ts';
 import { issueDrafts, parseMarker, testKey, weeklySummary } from '../report.ts';
 import type { Issue } from '../sinks/github.ts';
-import { CENSUS_COMMIT } from '../sources/census.ts';
 import { syncIssues } from '../sync.ts';
 import { historyOptions, historyUsage, loadDetection, repoFiles } from './input.ts';
 import { writeTarget, writerFor, writerOptions, writerUsage } from './writer.ts';
@@ -57,7 +56,8 @@ export async function run(args: string[]): Promise<void> {
 
   if (values.html) {
     const htmlFile = join(values.out, 'report.html');
-    const newest = runs.toSorted((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0]?.commit;
+    // A census tests the working tree and a pull request run tests a merge, so only a plain SHA names a commit.
+    const newest = runs.filter((r) => /^[0-9a-f]{7,40}$/i.test(r.commit)).toSorted((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0]?.commit;
     const input = reportInput({
       repo: values.github ?? values.repo ?? basename(resolve(values['repo-dir'])),
       runs,
@@ -65,7 +65,7 @@ export async function run(args: string[]): Promise<void> {
       ...(records ? { records } : {}),
       outDir: values.out,
       issues: issuesByTest(detection, [...result.created, ...result.updated, ...result.unchanged]),
-      ...(newest && newest !== CENSUS_COMMIT ? { commit: newest.slice(0, 12) } : {}),
+      ...(newest ? { commit: newest.slice(0, 12) } : {}),
       generatedAt: new Date().toISOString(),
     });
     writeFileSync(htmlFile, renderHtmlReport(input));

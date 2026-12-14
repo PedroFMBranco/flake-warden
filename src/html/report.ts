@@ -120,26 +120,28 @@ function reportView(input: HtmlReportInput): ReportView {
     return issue ? { label: `#${issue.number}`, href: safeHref(issue.url) } : null;
   };
 
+  const flaky: FlakyRow[] = d.flaky.toSorted(byCost).map((f) => ({
+    testId: f.testId,
+    ...splitTestId(f.testId),
+    failures: f.failures,
+    runs: f.runs,
+    rate: percent(f.failRate),
+    lost: hasReruns ? hours(f.rerunCostMs) : null,
+    issue: issueLink(f.testId),
+    strip: stripOf(input.outcomes?.[f.testId]),
+    signal: signalView(patterns.get(f.testId)),
+    investigation: investigationView(investigations.get(f.testId)),
+    lastFailure: f.lastFailure ?? null,
+    minerSummary: patterns.get(f.testId)?.summary ?? null,
+  }));
+
   return {
     repo: input.repo,
     window: `${d.runs} runs${d.from && d.to ? `, ${span(d.from, d.to)}` : ''}`,
     counts: { flaky: d.flaky.length, broken: d.broken.length, watching: d.watching.length, stable: d.stable.length },
     lost: hasReruns ? { hours: hours(lostMs), attempts: `over ${d.rerunAttempts} re-run attempt(s)` } : null,
-    flaky: d.flaky.toSorted(byCost).map((f) => ({
-      testId: f.testId,
-      ...splitTestId(f.testId),
-      failures: f.failures,
-      runs: f.runs,
-      rate: percent(f.failRate),
-      lost: hasReruns ? hours(f.rerunCostMs) : null,
-      issue: issueLink(f.testId),
-      strip: stripOf(input.outcomes?.[f.testId]),
-      signal: signalView(patterns.get(f.testId)),
-      investigation: investigationView(investigations.get(f.testId)),
-      lastFailure: f.lastFailure ?? null,
-      minerSummary: patterns.get(f.testId)?.summary ?? null,
-    })),
-    investigated: investigations.size > 0,
+    flaky,
+    investigated: flaky.some((r) => r.investigation.state !== 'none'),
     broken: d.broken.toSorted((a, b) => a.testId.localeCompare(b.testId)).map((b: BrokenTest) => ({
       testId: b.testId,
       ...splitTestId(b.testId),
