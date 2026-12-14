@@ -60,7 +60,7 @@ for (const t of manifest.planted) {
   const out = mkdtempSync(join(tmpdir(), 'flake-warden-smoke-'));
   try {
     await publishInvestigation(inv, dryRunWriter(out), async (path) => localFile(root, path));
-    if (!/^Draft\. Branch: flake-warden\/fix-[0-9a-f]{12}$/m.test(readFileSync(join(out, 'pr-1.md'), 'utf8'))) failures.push(`${t.cause}: no draft pull request`);
+    if (!/^Draft\. Branch: flake-warden\/fix-[0-9a-f]{12}-[0-9a-f]{8}$/m.test(readFileSync(join(out, 'pr-1.md'), 'utf8'))) failures.push(`${t.cause}: no draft pull request`);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
