@@ -118,12 +118,16 @@ function timing(jobs: Job[], job: string, uploadedAt: string): { startedAt: stri
   return { startedAt: new Date(start).toISOString(), durationMs: end - start };
 }
 
-export function githubApi(token: string, base = 'https://api.github.com'): GitHubApi {
-  const headers = {
+export function githubHeaders(token: string): Record<string, string> {
+  return {
     authorization: `Bearer ${token}`,
     accept: 'application/vnd.github+json',
     'x-github-api-version': '2022-11-28',
   };
+}
+
+export function githubApi(token: string, base = 'https://api.github.com'): GitHubApi {
+  const headers = githubHeaders(token);
   async function get(path: string): Promise<Response> {
     const response = await fetch(`${base}${path}`, { headers });
     if (!response.ok) throw new Error(`GitHub ${response.status} for ${path}: ${(await response.text()).slice(0, 200)}`);
