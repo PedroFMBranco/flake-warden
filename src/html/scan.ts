@@ -96,7 +96,7 @@ function jobsSection(jobs: JobStat[]): Html {
       : html`<div class="table-wrap"><table class="num">
     <thead><tr><th>Lost</th><th>Workflow / job</th><th>Flips</th><th>Re-run runs</th><th>Failed</th><th>Last flip</th><th>Flip examples</th></tr></thead>
     <tbody>${jobs.map(
-      (j) => html`<tr><td>${duration(j.rerunMs)}</td><td class="wrap">${j.workflow} / ${j.job}</td><td>${j.flips}</td><td>${j.rerunRuns}</td><td>${j.failedExecutions}</td><td>${j.lastFlipAt ? day(j.lastFlipAt) : ''}</td><td>${j.flipLinks.map(
+      (j) => html`<tr><td>${duration(j.rerunMs)}</td><td class="wrap">${j.workflow} / ${j.job}</td><td>${j.flips}</td><td>${j.rerunRuns}</td><td>${j.failedExecutions}</td><td>${j.lastFlipAt ? day(j.lastFlipAt) : ''}</td><td class="seen">${j.flipLinks.map(
         (f, i) => html`${i ? ' · ' : ''}${link({ label: `run ${f.runId}, attempt ${f.failedAttempt}`, href: githubHref(f.failedJobUrl ?? f.runUrl) })}`,
       )}</td></tr>`,
     )}</tbody>
@@ -132,7 +132,7 @@ function testsSection(tests: TestCandidate[]): Html {
     <thead><tr><th>Flips</th><th>Test</th><th>Found in</th><th>Confidence</th><th>Seen in</th></tr></thead>
     <tbody>${tests.map((c) => {
       const top = best(c);
-      return html`<tr data-test="${c.test}"><td>${c.flips}</td><td class="wrap test-name">${c.test}${c.jobs.length ? html`<span class="file">${c.jobs.join('; ')}</span>` : null}</td><td>${sourceText(c)}</td><td><b>${c.confidence}</b>${top ? html`<span class="file">${EVIDENCE[top.evidence]}</span>` : null}</td><td>${c.occurrences.map(
+      return html`<tr data-test="${c.test}"><td>${c.flips}</td><td class="wrap test-name">${c.test}${c.jobs.length ? html`<span class="file">${c.jobs.join('; ')}</span>` : null}</td><td>${sourceText(c)}</td><td><b>${c.confidence}</b>${top ? html`<span class="file">${EVIDENCE[top.evidence]}</span>` : null}</td><td class="seen">${c.occurrences.map(
         (o, i) => html`${i ? ' · ' : ''}${link({ label: `run ${o.runId}`, href: o.link ? githubHref(o.link) : githubHref(o.runUrl) })}`,
       )}</td></tr>`;
     })}</tbody>
@@ -147,6 +147,7 @@ header > p.muted { margin: 10px 0 0; font-size: 14px; }
 .warn { margin: 14px 0 0; padding: 10px 14px; border: 1px solid var(--fail); border-radius: 6px; max-width: 80ch; }
 td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 16rem; }
 td .file { display: block; }
+td.seen { white-space: normal; min-width: 14rem; font-size: 13px; }
 .test-name { font-family: var(--mono); font-size: 13px; }
 .notes { margin: 0; padding-left: 20px; max-width: 100ch; }
 .notes li { margin: 0 0 6px; overflow-wrap: anywhere; }
