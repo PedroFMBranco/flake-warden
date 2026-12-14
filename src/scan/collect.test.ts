@@ -222,3 +222,19 @@ test('an expired log is a note, not a crash', async () => {
   const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: fakeFetch(routes).fn }), options());
   assert.deepEqual(input.notes, ['log of job 11 (run 1): GitHub 410 for /repos/o/r/actions/jobs/11/logs: Gone']);
 });
+
+test('a 502 is retried after a pause, and one that persists becomes a short note', async () => {
+  let calls = 0;
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 2, workflow_runs: [run(1, 2), run(2, 2)] }),
+    [JOBS(1, 1)]: () => (++calls === 1 ? new Response('{\n  "message": "Server Error"\n}', { status: 502 }) : json({ total_count: 1, jobs: [job(11, 1, 'failure', '10:00', '10:10')] })()),
+    [JOBS(1, 2)]: json({ total_count: 1, jobs: [job(12, 2, 'success', '10:20', '10:30')] }),
+    [JOBS(2, 1)]: () => new Response('{\n  "message": "Server Error",\n  "documentation_url": "https://docs.github.com"\n}', { status: 502 }),
+  };
+  const waits: number[] = [];
+  const client = scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn, wait: async (ms) => void waits.push(ms) });
+  const input = await collect(client, options({ artifacts: false, logs: false }));
+  assert.deepEqual(waits, [1000, 1000, 3000], 'one retry for run 1, two for run 2');
+  assert.deepEqual(analyse(input).totals.runsRerunExamined, 1);
+  assert.deepEqual(input.notes, ['jobs of run 2 attempt 1: GitHub 502 for /repos/o/r/actions/runs/2/attempts/1/jobs?per_page=100&page=1: Server Error']);
+});

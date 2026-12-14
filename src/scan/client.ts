@@ -13,9 +13,17 @@ export class RateLimitStop extends Error {}
 export class HttpError extends Error {
   readonly status: number;
   constructor(status: number, path: string, body: string) {
-    super(`GitHub ${status} for ${path}: ${body.slice(0, 200)}`);
+    super(`GitHub ${status} for ${path}: ${summary(body)}`);
     this.status = status;
   }
+}
+
+function summary(body: string): string {
+  try {
+    const message = (JSON.parse(body) as { message?: unknown }).message;
+    if (typeof message === 'string') return message.slice(0, 200);
+  } catch {}
+  return body.replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 export interface ClientOptions {
@@ -25,6 +33,8 @@ export interface ClientOptions {
   /** Root of the cache, such as out/scan-cache; null turns it off. */
   cacheDir: string | null;
   fetch?: typeof fetch;
+  /** How to wait before a retry; tests pass one that does not. */
+  wait?: (ms: number) => Promise<void>;
 }
 
 export interface ScanClient {
@@ -38,9 +48,13 @@ export interface ScanClient {
 }
 
 const RESERVE = 100;
+// GitHub answers heavy job lists with an occasional 502. Retries stay serial, as GitHub asks of API clients.
+const RETRY_AFTER_MS = [1000, 3000];
+const TRANSIENT = new Set([502, 503, 504]);
 
 export function scanClient(options: ClientOptions): ScanClient {
   const doFetch = options.fetch ?? fetch;
+  const wait = options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const headers: Record<string, string> = options.token
     ? githubHeaders(options.token)
     : { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' };
@@ -73,8 +87,14 @@ export function scanClient(options: ClientOptions): ScanClient {
 
   async function request(path: string, redirect: RequestRedirect): Promise<Response> {
     if (stop) throw new RateLimitStop(stop);
-    usage.apiCalls++;
-    const response = await doFetch(`${options.base}${path}`, { headers, redirect });
+    let response: Response;
+    for (let attempt = 0; ; attempt++) {
+      usage.apiCalls++;
+      response = await doFetch(`${options.base}${path}`, { headers, redirect });
+      if (!TRANSIENT.has(response.status) || attempt >= RETRY_AFTER_MS.length) break;
+      await response.body?.cancel();
+      await wait(RETRY_AFTER_MS[attempt]);
+    }
     const remaining = Number(response.headers.get('x-ratelimit-remaining') ?? NaN);
     const limit = Number(response.headers.get('x-ratelimit-limit') ?? NaN);
     const reset = Number(response.headers.get('x-ratelimit-reset') ?? NaN);
