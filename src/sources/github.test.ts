@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { deflateRawSync } from 'node:zlib';
 import { DEFAULT_OPTIONS, detect } from '../detect.ts';
 import { readRepoFile, runsFromGitHub, unzip, type GitHubApi } from './github.ts';
 
@@ -133,6 +134,60 @@ test('unzip returns every file in the archive by its path', () => {
     execFileSync('zip', ['-q', '-r', '../a.zip', '.'], { cwd: join(dir, 'src') });
     const files = unzip(readFileSync(join(dir, 'a.zip')));
     assert.deepEqual(Object.fromEntries(files), { 'order.json': '[]', 'reports/junit.xml': '<testsuites/>' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// What a streaming writer emits: deflate, with the sizes left zero in the local header and given after the data
+// (general purpose flag bit 3) and in the central directory.
+function streamedZip(name: string, text: string): Buffer {
+  const data = deflateRawSync(text);
+  const path = Buffer.from(name);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 6);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt16LE(path.length, 26);
+  const descriptor = Buffer.alloc(16);
+  descriptor.writeUInt32LE(0x08074b50, 0);
+  descriptor.writeUInt32LE(data.length, 8);
+  descriptor.writeUInt32LE(Buffer.byteLength(text), 12);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(8, 8);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(Buffer.byteLength(text), 24);
+  central.writeUInt16LE(path.length, 28);
+  const centralAt = local.length + path.length + data.length + descriptor.length;
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + path.length, 12);
+  end.writeUInt32LE(centralAt, 16);
+  return Buffer.concat([local, path, data, descriptor, central, path, end]);
+}
+
+test('unzip stops inflating at its cap, counts only the files it keeps, and reads a streamed archive, whose local headers carry no sizes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fw-test-'));
+  try {
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    writeFileSync(join(dir, 'src', 'big.bin'), Buffer.alloc(3 * 1024 * 1024));
+    writeFileSync(join(dir, 'src', 'junit.xml'), '<testsuites/>');
+    execFileSync('zip', ['-q', '-r', '../a.zip', '.'], { cwd: join(dir, 'src') });
+    const archive = readFileSync(join(dir, 'a.zip'));
+    assert.ok(archive.length < 64 * 1024, 'three megabytes of zeros compress to a few kilobytes');
+    assert.throws(() => unzip(archive, { maxBytes: 1024 * 1024 }), /inflates to more than 1\.0 MB/);
+    assert.deepEqual(Object.fromEntries(unzip(archive, { maxBytes: 1024 * 1024, keep: (path) => path.endsWith('.xml') })), { 'junit.xml': '<testsuites/>' });
+    assert.equal(unzip(archive, { maxBytes: 4 * 1024 * 1024 }).get('big.bin')?.length, 3 * 1024 * 1024);
+    execFileSync('zip', ['-q', '-0', '../stored.zip', 'big.bin'], { cwd: join(dir, 'src') });
+    assert.throws(() => unzip(readFileSync(join(dir, 'stored.zip')), { maxBytes: 1024 * 1024 }), /inflates to more than 1\.0 MB/, 'a stored file counts too');
+    assert.deepEqual(Object.fromEntries(unzip(streamedZip('r/junit.xml', '<testsuites/>'))), { 'r/junit.xml': '<testsuites/>' });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

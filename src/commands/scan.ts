@@ -1,11 +1,10 @@
 import { parseArgs } from 'node:util';
 import { UsageError } from '../cli-error.ts';
-import { analyse } from '../scan/analyze.ts';
-import { scanClient } from '../scan/client.ts';
-import { collect, DEFAULTS } from '../scan/collect.ts';
+import { duration } from '../format.ts';
+import { DEFAULTS } from '../scan/collect.ts';
 import { parseRepo } from '../scan/repo.ts';
+import { CACHE_DIR, runScan } from '../scan/scan.ts';
 import type { ScanResult } from '../scan/types.ts';
-import { apiBase } from '../sources/github.ts';
 
 export const summary = 'preview re-run flips on any public repository, read-only, nothing installed';
 
@@ -31,14 +30,8 @@ options:
   --no-logs             skip job logs
   --no-cache            neither read nor write out/scan-cache/`;
 
-const CACHE_DIR = 'out/scan-cache';
 const TOP_JOBS = 10;
 const TOP_TESTS = 15;
-
-// Most re-runs cost minutes, which "0.0 h" would hide.
-function duration(ms: number): string {
-  return ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`;
-}
 
 function count(value: string, flag: string): number {
   const n = Number(value);
@@ -71,26 +64,22 @@ export async function run(args: string[]): Promise<void> {
   const days = count(values.days, '--days');
   if (days === 0) throw new Error('--days must be at least 1');
 
-  const token = process.env.GITHUB_TOKEN || undefined;
-  const client = scanClient({ repo, base: apiBase(), token, cacheDir: values.cache ? CACHE_DIR : null, maxCalls: count(values['max-calls'], '--max-calls') });
-  const input = await collect(client, {
+  const { result } = await runScan(
     repo,
-    days,
-    now: new Date(),
-    maxRuns: count(values['max-runs'], '--max-runs'),
-    maxReruns: count(values['max-reruns'], '--max-reruns'),
-    // Without a token GitHub answers 401 for artifact downloads and 403 for job logs, even on public repositories.
-    artifacts: values.artifacts && token !== undefined,
-    maxDownloads: count(values['max-downloads'], '--max-downloads'),
-    maxArtifactBytes: count(values['max-artifact-mb'], '--max-artifact-mb') * 1024 * 1024,
-    logs: values.logs && token !== undefined,
-    maxLogs: count(values['max-logs'], '--max-logs'),
-    maxLogBytes: count(values['max-log-mb'], '--max-log-mb') * 1024 * 1024,
-  });
-  if (!token) {
-    input.notes.unshift('no GITHUB_TOKEN: GitHub allows 60 unauthenticated requests an hour and refuses artifact and log downloads, so the scan stops early and finds no test names');
-  }
-  const result = analyse(input);
+    {
+      days,
+      maxCalls: count(values['max-calls'], '--max-calls'),
+      maxRuns: count(values['max-runs'], '--max-runs'),
+      maxReruns: count(values['max-reruns'], '--max-reruns'),
+      artifacts: values.artifacts,
+      maxDownloads: count(values['max-downloads'], '--max-downloads'),
+      maxArtifactBytes: count(values['max-artifact-mb'], '--max-artifact-mb') * 1024 * 1024,
+      logs: values.logs,
+      maxLogs: count(values['max-logs'], '--max-logs'),
+      maxLogBytes: count(values['max-log-mb'], '--max-log-mb') * 1024 * 1024,
+    },
+    { token: process.env.GITHUB_TOKEN || undefined, cacheDir: values.cache ? CACHE_DIR : null },
+  );
   console.log(values.json ? JSON.stringify(result, null, 2) : render(result));
 }
 

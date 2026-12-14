@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { analyse } from './analyze.ts';
 import { scanClient } from './client.ts';
-import { collect, DEFAULTS, type CollectOptions } from './collect.ts';
+import { collect, DEFAULTS, type CollectOptions, type ScanProgress } from './collect.ts';
 import { parseRepo } from './repo.ts';
 import type { ApiJob, ApiRun } from './types.ts';
 
@@ -159,6 +159,38 @@ test('a second scan is served from the cache, and the cache holds no token or au
   }
 });
 
+test('progress names each stage in order with running counts, and a cached scan says how old its answers are', async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'fw-cache-'));
+  try {
+    const routes: Record<string, Route> = {
+      [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+      ...flippedRun(1),
+      [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 0, artifacts: [] }),
+      [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log-11'),
+      'https://blob.test/log-11': () => new Response('FAILED tests/test_api.py::test_health\n'),
+    };
+    const scan = async () => {
+      const seen: ScanProgress[] = [];
+      const client = scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir, fetch: fakeFetch(routes).fn });
+      await collect(client, options({ onProgress: (p) => void seen.push(p) }));
+      return { seen, client };
+    };
+    const first = await scan();
+    assert.deepEqual([...new Set(first.seen.map((p) => p.phase))], ['listing runs', 'reading jobs', 'downloading artifacts', 'reading logs']);
+    assert.deepEqual(first.seen.map((p) => p.apiCalls), Array.from({ length: 19 }, (_, i) => i + 1), 'one report per request, counting up');
+    assert.deepEqual(first.seen.at(-1), { phase: 'reading logs', apiCalls: 19, cacheHits: 0, runsListed: 1 });
+    assert.equal(first.client.cachedSince(), null);
+
+    const before = Date.now();
+    const second = await scan();
+    assert.deepEqual(second.seen.at(-1), { phase: 'reading logs', apiCalls: 0, cacheHits: 19, runsListed: 1 });
+    const since = Date.parse(second.client.cachedSince() ?? '');
+    assert.ok(since <= before && before - since < 60_000, 'the age of the oldest cached answer used');
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
 test('the token goes to the API only, never to the redirect target, and a long log keeps its tail', async () => {
   const log = `${'x'.repeat(5000)}\n2026-01-10T10:09:00.0000000Z --- FAIL: TestServer (5.01s)\n`;
   const routes: Record<string, Route> = {
@@ -210,6 +242,31 @@ test('artifacts: test results are downloaded within the size and count caps, oth
   const capped = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn }), options({ maxDownloads: 1 }));
   assert.deepEqual(Object.keys(capped.artifactFiles), ['501']);
   assert.ok(capped.notes.includes('--max-downloads: 1 more test-results artifact(s) were not downloaded after 1'));
+});
+
+test('an archive that inflates past ten times the download cap becomes a note, and the scan goes on', async () => {
+  const xml = (outcome: string, padding = '') => `<testsuite><testcase classname="c" name="n">${outcome}</testcase>${padding}</testsuite>`;
+  const artifacts = [
+    { id: 501, name: 'junit-attempt-1', size_in_bytes: 9_000, expired: false, created_at: '2026-01-10T10:09:00Z' },
+    { id: 502, name: 'junit-attempt-2', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:29:00Z' },
+  ];
+  const bomb = zip({ 'junit.xml': xml('<failure/>', `<!--${' '.repeat(2_000_000)}-->`) });
+  assert.ok(bomb.length < 100_000, 'the archive itself is within the download cap');
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    ...flippedRun(1),
+    [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({ total_count: 2, artifacts }),
+    [`${BASE}/repos/o/r/actions/artifacts/501/zip`]: redirect('https://blob.test/501'),
+    [`${BASE}/repos/o/r/actions/artifacts/502/zip`]: redirect('https://blob.test/502'),
+    'https://blob.test/501': () => new Response(new Uint8Array(bomb)),
+    'https://blob.test/502': () => new Response(new Uint8Array(zip({ 'junit.xml': xml('') }))),
+    [`${BASE}/repos/o/r/actions/jobs/11/logs`]: redirect('https://blob.test/log11'),
+    'https://blob.test/log11': () => new Response('FAIL  test/a.test.ts > n'),
+  };
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fakeFetch(routes).fn }), options({ maxArtifactBytes: 100_000 }));
+  assert.deepEqual(Object.keys(input.artifactFiles), ['502']);
+  assert.ok(input.notes.includes('artifact "junit-attempt-1" on run 1: the archive inflates to more than 1.0 MB; not read'), input.notes.join('\n'));
+  assert.equal(analyse(input).totals.flips, 1);
 });
 
 test('an expired log is a note, not a crash', async () => {

@@ -2,7 +2,7 @@
 // before the rate limit runs out.
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { githubHeaders } from '../sources/github.ts';
 import type { RepoRef } from './repo.ts';
@@ -47,6 +47,8 @@ export interface ScanClient {
   usage: { apiCalls: number; cacheHits: number };
   /** Why requests stopped, once they have. */
   stopped(): string | null;
+  /** When the oldest cached answer served was written, as an ISO time; null when none was served. */
+  cachedSince(): string | null;
 }
 
 const RESERVE = 100;
@@ -64,6 +66,7 @@ export function scanClient(options: ClientOptions): ScanClient {
   const dir = options.cacheDir && join(options.cacheDir, options.repo.owner, options.repo.name);
   const usage = { apiCalls: 0, cacheHits: 0 };
   let stop: string | null = null;
+  let oldestHit = Infinity;
 
   function cacheFile(path: string): string {
     const slug = path.replace(/[^A-Za-z0-9]+/g, '_').slice(0, 80);
@@ -73,7 +76,9 @@ export function scanClient(options: ClientOptions): ScanClient {
   async function cached(path: string, produce: () => Promise<string>): Promise<string> {
     if (dir) {
       try {
-        const text = readFileSync(cacheFile(path), 'utf8');
+        const file = cacheFile(path);
+        const text = readFileSync(file, 'utf8');
+        oldestHit = Math.min(oldestHit, statSync(file).mtimeMs);
         usage.cacheHits++;
         return text;
       } catch {}
@@ -132,6 +137,7 @@ export function scanClient(options: ClientOptions): ScanClient {
   return {
     usage,
     stopped: () => stop,
+    cachedSince: () => (Number.isFinite(oldestHit) ? new Date(oldestHit).toISOString() : null),
     async json<T>(path: string, keep: (body: T) => T = (body) => body): Promise<T> {
       return JSON.parse(await cached(path, async () => JSON.stringify(keep(await (await ok(await request(path, 'follow'), path)).json())))) as T;
     },
