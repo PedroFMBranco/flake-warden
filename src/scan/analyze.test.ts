@@ -42,7 +42,7 @@ function input(extra: Partial<ScanInput>): ScanInput {
   return {
     repo: 'o/r',
     window: { days: 14, since: '2026-01-01T00:00:00.000Z', until: '2026-01-15T00:00:00.000Z' },
-    runsInWindow: 2,
+    runsReported: 2,
     runs: [RUN, { ...RUN, id: 8, run_attempt: 1, conclusion: 'failure', html_url: 'https://github.com/o/r/actions/runs/8' }],
     jobs: JOBS,
     artifacts: {},
@@ -60,7 +60,7 @@ test('totals: runs, re-runs, flips, re-run time and runs that failed and were ne
   const r = analyse(input({}));
   assert.deepEqual(
     { ...r.totals },
-    { runsInWindow: 2, runsListed: 2, runsRerun: 1, runsRerunExamined: 1, runsFailedNotRerun: 1, attemptsMissing: 0, flips: 1, runsWithFlips: 1, rerunMs: 600_000, apiCalls: 5, cacheHits: 0 },
+    { runsReported: 2, runsListed: 2, runsRerun: 1, runsRerunExamined: 1, runsFailedNotRerun: 1, attemptsMissing: 0, flips: 1, runsWithFlips: 1, rerunMs: 600_000, apiCalls: 5, cacheHits: 0 },
   );
   assert.deepEqual(r.jobs.map((j) => [j.job, j.flips, j.rerunMs]), [['test', 1, 600_000]]);
   assert.equal(r.window.oldestRunListed, '2026-01-02T10:00:00Z');

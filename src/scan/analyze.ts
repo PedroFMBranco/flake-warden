@@ -58,7 +58,7 @@ export function analyse(input: ScanInput): ScanResult {
     repo: input.repo,
     window: { ...input.window, oldestRunListed: input.runs.at(-1)?.created_at ?? null },
     totals: {
-      runsInWindow: input.runsInWindow,
+      runsReported: input.runsReported,
       runsListed: input.runs.length,
       runsRerun: input.runs.filter((r) => r.run_attempt > 1).length,
       runsRerunExamined: analyses.length,

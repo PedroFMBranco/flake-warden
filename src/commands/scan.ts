@@ -96,7 +96,7 @@ export function render(r: ScanResult): string {
   const t = r.totals;
   const lines = [
     `${r.repo}, last ${r.window.days} days (${r.window.since.slice(0, 10)} to ${r.window.until.slice(0, 10)})`,
-    `${t.runsListed} of ${t.runsInWindow} completed runs read, ${t.runsRerun} re-run (${t.runsRerunExamined} examined), ` +
+    `${t.runsListed} completed runs read${t.runsReported > t.runsListed ? ` (GitHub counts ${t.runsReported} on the days listed)` : ''}, ${t.runsRerun} re-run (${t.runsRerunExamined} examined), ` +
       `${t.flips} job flip(s) in ${t.runsWithFlips} run(s), ${duration(t.rerunMs)} lost to re-runs, ${t.runsFailedNotRerun} failed run(s) never re-run. ` +
       `${t.apiCalls} API call(s), ${t.cacheHits} from cache.`,
   ];

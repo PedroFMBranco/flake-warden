@@ -44,8 +44,8 @@ export interface ScanWindow {
 export interface ScanInput {
   repo: string;
   window: ScanWindow;
-  /** total_count from the run list: every completed run in the window, listed or not. */
-  runsInWindow: number;
+  /** GitHub's total_count summed over the days listed. Days after a stop are not in it, and one day's count reads at most 2500. */
+  runsReported: number;
   /** Newest first, as the API lists them. */
   runs: ApiRun[];
   /** Jobs of one attempt, keyed `${runId}/${attempt}`. A missing key means that attempt was not fetched. */
@@ -130,7 +130,8 @@ export interface TestCandidate {
 }
 
 export interface ScanTotals {
-  runsInWindow: number;
+  /** GitHub's total_count summed over the days listed: at least the runs listed, never the whole window after a stop. */
+  runsReported: number;
   runsListed: number;
   /** Listed runs with run_attempt above 1. */
   runsRerun: number;

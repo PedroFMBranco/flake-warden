@@ -6,7 +6,7 @@ import { render } from './scan.ts';
 const result: ScanResult = {
   repo: 'o/r',
   window: { days: 14, since: '2026-01-01T00:00:00.000Z', until: '2026-01-15T00:00:00.000Z', oldestRunListed: '2026-01-01T03:00:00Z' },
-  totals: { runsInWindow: 120, runsListed: 120, runsRerun: 6, runsRerunExamined: 6, runsFailedNotRerun: 9, attemptsMissing: 0, flips: 4, runsWithFlips: 4, rerunMs: 5_400_000, apiCalls: 31, cacheHits: 0 },
+  totals: { runsReported: 120, runsListed: 120, runsRerun: 6, runsRerunExamined: 6, runsFailedNotRerun: 9, attemptsMissing: 0, flips: 4, runsWithFlips: 4, rerunMs: 5_400_000, apiCalls: 31, cacheHits: 0 },
   jobs: [
     {
       workflow: 'CI',
@@ -37,7 +37,7 @@ const result: ScanResult = {
 test('the terminal summary gives totals, then jobs by hours lost, then test candidates with their source, then notes', () => {
   const lines = render(result).split('\n');
   assert.equal(lines[0], 'o/r, last 14 days (2026-01-01 to 2026-01-15)');
-  assert.equal(lines[1], '120 of 120 completed runs read, 6 re-run (6 examined), 4 job flip(s) in 4 run(s), 1.5 h lost to re-runs, 9 failed run(s) never re-run. 31 API call(s), 0 from cache.');
+  assert.equal(lines[1], '120 completed runs read, 6 re-run (6 examined), 4 job flip(s) in 4 run(s), 1.5 h lost to re-runs, 9 failed run(s) never re-run. 31 API call(s), 0 from cache.');
   const at = (text: string) => lines.findIndex((l) => l.includes(text));
   assert.ok(at('top jobs by hours') < at('CI / test (windows)'));
   assert.ok(at('CI / test (windows)') < at('flaky test candidates'));

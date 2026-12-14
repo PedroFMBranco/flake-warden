@@ -47,7 +47,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
   const input: ScanInput = {
     repo,
     window: { days: options.days, since: since.toISOString(), until: options.now.toISOString() },
-    runsInWindow: 0,
+    runsReported: 0,
     runs: [],
     jobs: {},
     artifacts: {},
@@ -88,7 +88,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
         break;
       }
       if (page === 1) {
-        input.runsInWindow += body.total_count;
+        input.runsReported += body.total_count;
         if (body.total_count > API_LIST_CAP) cappedDays.push(`${day} (${body.total_count >= TOTAL_COUNT_CAP ? `${TOTAL_COUNT_CAP} or more` : body.total_count})`);
       }
       for (const r of body.workflow_runs) {
@@ -103,7 +103,7 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
   if (cappedDays.length > 0) {
     notes.push(`run list cap: the API lists at most ${API_LIST_CAP} runs for one query, and these days had more, so only the newest ${API_LIST_CAP} of each were read: ${cappedDays.join(', ')}`);
   }
-  if (input.runs.length >= options.maxRuns && input.runsInWindow > input.runs.length) {
+  if (input.runs.length >= options.maxRuns && input.runsReported > input.runs.length) {
     notes.push(`--max-runs: stopped listing at ${input.runs.length} runs, back to ${oldest}; the window starts ${input.window.since}`);
   } else if (listStopped) {
     notes.push(`the run list stopped at ${input.runs.length} runs, back to ${oldest}; the window starts ${input.window.since}`);

@@ -84,7 +84,7 @@ test('runs are listed one day per query, and a day past the 1000-run cap is note
   const fake = fakeFetch(routes);
   const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn }), options());
   assert.equal(input.window.since, '2026-01-01T00:00:00.000Z');
-  assert.deepEqual([input.runs.length, input.runsInWindow, input.runs.at(-1)!.created_at], [1002, 1502, '2026-01-01T08:00:00Z']);
+  assert.deepEqual([input.runs.length, input.runsReported, input.runs.at(-1)!.created_at], [1002, 1502, '2026-01-01T08:00:00Z']);
   assert.ok(!fake.requests.some((r) => r.url.includes('2026-01-14&exclude_pull_requests=true&per_page=100&page=11')), 'never asks for page 11');
   assert.equal(fake.requests.length, 15 + 9, 'one request for each of 15 days, and 9 more pages for the busy one');
   assert.deepEqual(input.notes, [
