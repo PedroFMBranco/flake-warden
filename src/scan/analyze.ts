@@ -51,7 +51,7 @@ export function analyse(input: ScanInput): ScanResult {
       }
     }
   }
-  if (logsRead > 0) notes.push(`${logsRead} failed job log(s) read; ${logsWithoutMatch} had no failing-test line the patterns recognise (Vitest, Jest, pytest, Go, Maven surefire)`);
+  if (logsRead > 0) notes.push(`${logsRead} failed job log(s) read; ${logsWithoutMatch} had no failing-test line the patterns recognise (Vitest, Jest, pytest, Go, Ginkgo, Maven surefire)`);
 
   const flips = analyses.reduce((n, a) => n + a.flips.length, 0);
   return {

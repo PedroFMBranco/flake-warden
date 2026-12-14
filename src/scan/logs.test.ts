@@ -112,3 +112,25 @@ test('control characters in a log cannot reach a test name', () => {
   const [match] = failingTestsInLog(log(['FAILED tests/test_x.py::test_\x07bell\x1b]0;title\x07']));
   assert.ok(match && !/[\x00-\x1f]/.test(match.test), JSON.stringify(match));
 });
+
+test('ginkgo: [FAIL] lines in the closing summary, as a Kubernetes node e2e job prints them', () => {
+  const spec = '[sig-node] CRIContainerMetrics [LinuxOnly] when querying /metrics/cadvisor [It] should report container metrics from CRI [NodeConformance]';
+  const text = log([
+    `  [FAIL] ${spec}`,
+    '------------------------------',
+    '••S••••S',
+    '',
+    'Summarizing 1 Failure:',
+    `  [FAIL] ${spec}`,
+    '  k8s.io/kubernetes/test/e2e_node/cri_container_metrics_test.go:163',
+    '',
+    'Ran 542 of 1396 Specs in 1669.531 seconds',
+    'FAIL! -- 541 Passed | 1 Failed | 0 Pending | 854 Skipped',
+    '  [FAIL] printed by a later step',
+  ]);
+  assert.deepEqual(names(text), [['ginkgo', spec, 'medium']]);
+});
+
+test('ginkgo: a [FAIL] line outside the summary is not trusted', () => {
+  assert.deepEqual(names(log(['  [FAIL] [sig-node] Pods should be updated', 'Ran 1 of 1 Specs in 3.2 seconds'])), []);
+});

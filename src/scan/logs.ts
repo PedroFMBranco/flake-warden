@@ -32,6 +32,10 @@ const PYTEST = /^FAILED\s+(\S+\.py::\S.*?)(?:\s+-\s.*)?$/;
 const GO = /^\s*--- FAIL: (\S+) \(\d+(?:\.\d+)?s\)$/;
 // gotestsum: "=== FAIL: pkg/path TestName (0.01s)".
 const GOTESTSUM = /^=== FAIL: (\S+) (\S+) \(\d+(?:\.\d+)?s\)$/;
+// Ginkgo's closing summary: "Summarizing 1 Failure:" then "  [FAIL] <spec text>" for each, up to "Ran N of M Specs".
+const GINKGO_SUMMARY = /^Summarizing \d+ Failures?:$/;
+const GINKGO_FAIL = /^\s*\[(?:FAIL|Fail)\] (\S.*)$/;
+const GINKGO_END = /^Ran \d+ of \d+ Specs/;
 const SUREFIRE_SUMMARY = /Tests run: \d+, Failures: \d+, Errors: \d+.*<<< (?:FAILURE|ERROR)!/;
 // Surefire 3: "[ERROR] com.x.FooTest.testBar -- Time elapsed: 0.01 s <<< FAILURE!"; older: "[ERROR] testBar(com.x.FooTest)  Time elapsed: ...".
 const SUREFIRE_DOTTED = /^\[ERROR\]\s+([\w$]+(?:\.[\w$]+)+)\.([\w$]+)\s+(?:--\s+)?Time elapsed:.*<<< (?:FAILURE|ERROR)!/;
@@ -47,10 +51,14 @@ export function failingTestsInLog(log: string): LogMatch[] {
 
   const crosses: string[] = [];
   let jestFile: string | null = null;
+  let ginkgo = false;
   const surefire = lines.some((l) => SUREFIRE_SUMMARY.test(l));
   for (const line of lines) {
     let m: RegExpMatchArray | null;
-    if ((m = line.match(VITEST_FAIL))) add(`${m[1]} > ${m[2].trim()}`, 'vitest', 'medium');
+    if (GINKGO_SUMMARY.test(line)) ginkgo = true;
+    else if (GINKGO_END.test(line)) ginkgo = false;
+    else if (ginkgo && (m = line.match(GINKGO_FAIL))) add(m[1].trim(), 'ginkgo', 'medium');
+    else if ((m = line.match(VITEST_FAIL))) add(`${m[1]} > ${m[2].trim()}`, 'vitest', 'medium');
     else if ((m = line.match(JEST_FILE))) jestFile = m[1];
     else if (jestFile && (m = line.match(JEST_TEST))) add(`${jestFile} > ${m[1].replaceAll(' › ', ' > ')}`, 'jest', 'medium');
     else if ((m = line.match(CROSS))) crosses.push(m[1].trim());
