@@ -1,0 +1,25 @@
+import { join } from 'node:path';
+import { dryRunWriter, githubWriter, type GitHubWriter } from '../sinks/github.ts';
+
+/** The dry run is the default: a real write needs GITHUB_TOKEN, a repository, and no --dry-run. */
+export function chooseWriter(values: { 'dry-run': boolean; repo?: string; out: string }): GitHubWriter {
+  const token = process.env.GITHUB_TOKEN;
+  if (values['dry-run'] || !token) {
+    if (!values['dry-run']) console.log('no GITHUB_TOKEN, so this is a dry run');
+    return dryRunWriter(join(values.out, 'github'));
+  }
+  if (!values.repo) throw new Error('set --repo owner/repo to write to GitHub, or pass --dry-run');
+  return githubWriter(token, values.repo);
+}
+
+export const writerOptions = {
+  'repo-dir': { type: 'string', default: '.' },
+  repo: { type: 'string' },
+  'dry-run': { type: 'boolean', default: false },
+  out: { type: 'string', default: 'out' },
+} as const;
+
+export const writerUsage = `  --repo-dir DIR        checkout that holds .flaky/ (default .)
+  --repo owner/repo     repository to write to (default: the --github value)
+  --dry-run             write every action under <out>/github/ instead of GitHub (default without GITHUB_TOKEN)
+  --out DIR             local output directory (default out)`;
