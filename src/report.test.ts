@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { brokenIssueFor, checkNote, issueFor, markerKey, testKey, weeklySummary } from './report.ts';
+import { brokenIssueFor, checkNote, issueFor, parseMarker, testKey, weeklySummary } from './report.ts';
 import { broken, detection, flaky } from './test-support/detection.ts';
 
 const id = 'demo/test/orders.test.ts :: orders > finds an order by id';
@@ -9,8 +9,11 @@ test('an issue starts with a marker that maps back to its test', () => {
   const draft = issueFor(flaky(id), { detection: detection({ flaky: [flaky(id)] }), history: new Map() });
   assert.equal(draft.key, testKey(id));
   assert.match(draft.key, /^[0-9a-f]{12}$/);
-  assert.ok(draft.body.startsWith(`<!-- flake-warden:test=${draft.key} -->\n`));
-  assert.equal(markerKey(draft.body), draft.key);
+  assert.ok(draft.body.startsWith(`<!-- flake-warden:test=${draft.key} kind=flaky -->\n`));
+  assert.deepEqual(parseMarker(draft.body), { key: draft.key, kind: 'flaky' });
+  const brokenDraft = brokenIssueFor(broken(id), { detection: detection({ broken: [broken(id)] }), history: new Map() });
+  assert.deepEqual(parseMarker(brokenDraft.body), { key: draft.key, kind: 'broken' });
+  assert.deepEqual(parseMarker(`<!-- flake-warden:test=${draft.key} -->\nwritten by an older version`), { key: draft.key, kind: 'flaky' });
   assert.deepEqual(draft.labels, ['flaky-test']);
   assert.equal(draft.title, 'Flaky test: orders > finds an order by id');
   assert.notEqual(testKey(`${id}!`), draft.key);

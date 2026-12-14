@@ -10,8 +10,11 @@ import type { QuarantineEntry } from './quarantine.ts';
 export const FLAKY_LABEL = 'flaky-test';
 export const BROKEN_LABEL = 'broken-test';
 
+export type IssueKind = 'flaky' | 'broken';
+
 export interface IssueDraft {
   key: string;
+  kind: IssueKind;
   title: string;
   body: string;
   labels: string[];
@@ -22,7 +25,8 @@ export interface IssueContext {
   history: ReadonlyMap<string, TestHistory>;
 }
 
-const MARKER = /<!-- flake-warden:test=([0-9a-f]{12}) -->/;
+// Markers written before the kind was recorded have none; those issues were opened as flaky.
+const MARKER = /<!-- flake-warden:test=([0-9a-f]{12})(?: kind=(flaky|broken))? -->/;
 const TOP_FLAKY = 10;
 
 /** Depends only on the test id, so every report finds the same issue again. A renamed test gets a new issue. */
@@ -30,12 +34,13 @@ export function testKey(testId: string): string {
   return createHash('sha1').update(testId).digest('hex').slice(0, 12);
 }
 
-export function markerKey(body: string): string | undefined {
-  return body.match(MARKER)?.[1];
+export function parseMarker(body: string): { key: string; kind: IssueKind } | undefined {
+  const match = body.match(MARKER);
+  return match ? { key: match[1], kind: (match[2] as IssueKind | undefined) ?? 'flaky' } : undefined;
 }
 
-function marker(testId: string): string {
-  return `<!-- flake-warden:test=${testKey(testId)} -->`;
+function marker(testId: string, kind: IssueKind): string {
+  return `<!-- flake-warden:test=${testKey(testId)} kind=${kind} -->`;
 }
 
 function splitTestId(testId: string): { file: string; name: string } {
@@ -94,7 +99,7 @@ export function issueFor(flaky: FlakyTest, context: IssueContext): IssueDraft {
     ['Window', windowLine(detection)],
   ];
   const body = [
-    marker(flaky.testId),
+    marker(flaky.testId, 'flaky'),
     'flake-warden found this test flaky: it failed and passed on the same code.',
     '',
     '| | |',
@@ -107,7 +112,7 @@ export function issueFor(flaky: FlakyTest, context: IssueContext): IssueDraft {
     '',
     'flake-warden updates this issue on each report. It never closes it.',
   ];
-  return { key: testKey(flaky.testId), title: title('Flaky test', flaky.testId), body: body.join('\n') + '\n', labels: [FLAKY_LABEL] };
+  return { key: testKey(flaky.testId), kind: 'flaky', title: title('Flaky test', flaky.testId), body: body.join('\n') + '\n', labels: [FLAKY_LABEL] };
 }
 
 export function brokenIssueFor(broken: BrokenTest, context: IssueContext): IssueDraft {
@@ -120,7 +125,7 @@ export function brokenIssueFor(broken: BrokenTest, context: IssueContext): Issue
     ['Window', windowLine(context.detection)],
   ];
   const body = [
-    marker(broken.testId),
+    marker(broken.testId, 'broken'),
     'flake-warden found this test broken: it failed every run on its newest commit. This is a real failure, not a flaky test.',
     '',
     '| | |',
@@ -133,7 +138,7 @@ export function brokenIssueFor(broken: BrokenTest, context: IssueContext): Issue
     '',
     'flake-warden updates this issue on each report. It never closes it.',
   ];
-  return { key: testKey(broken.testId), title: title('Broken test', broken.testId), body: body.join('\n') + '\n', labels: [BROKEN_LABEL] };
+  return { key: testKey(broken.testId), kind: 'broken', title: title('Broken test', broken.testId), body: body.join('\n') + '\n', labels: [BROKEN_LABEL] };
 }
 
 export function issueDrafts(context: IssueContext): IssueDraft[] {

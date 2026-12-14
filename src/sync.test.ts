@@ -46,6 +46,28 @@ test('a flaky test that turns broken gets the broken title and label on its issu
   assert.deepEqual(writer.issues[0].labels, ['needs-human', 'flaky-test']);
 });
 
+test("the category comes from the marker, so a human's title edit survives while the kind stays the same", async () => {
+  const writer = fakeWriter();
+  await syncIssues(issueDrafts(context(detection({ flaky: [flaky('a')] }))), writer);
+  writer.issues[0].title = 'Flaky: a (payments team owns this)';
+  await syncIssues(issueDrafts(context(detection({ flaky: [flaky('a', { failures: 9 })] }))), writer);
+  assert.deepEqual(writer.writes, ['create #1', 'update #1']);
+  assert.equal(writer.issues[0].title, 'Flaky: a (payments team owns this)');
+  assert.deepEqual(writer.issues[0].labels, ['flaky-test']);
+
+  await syncIssues(issueDrafts(context(detection({ broken: [broken('a')] }))), writer);
+  assert.match(writer.issues[0].title, /^Broken test: a/);
+  assert.deepEqual(writer.issues[0].labels, ['broken-test']);
+});
+
+test('an issue whose marker has no kind, from an older version, is read as flaky', async () => {
+  const writer = fakeWriter([{ number: 2, title: 'renamed by a human', body: `<!-- flake-warden:test=${testKey('a')} -->\nold numbers`, labels: ['flaky-test'], url: '' }]);
+  await syncIssues(issueDrafts(context(detection({ flaky: [flaky('a')] }))), writer);
+  assert.deepEqual(writer.writes, ['update #2']);
+  assert.equal(writer.issues[0].title, 'renamed by a human');
+  assert.match(writer.issues[0].body, /kind=flaky/);
+});
+
 test('a test that is no longer flaky keeps its issue open', async () => {
   const writer = fakeWriter();
   await syncIssues(issueDrafts(context(detection({ flaky: [flaky('a')] }))), writer);
