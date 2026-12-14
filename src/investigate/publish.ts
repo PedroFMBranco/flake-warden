@@ -28,8 +28,6 @@ export async function publishInvestigation(inv: Investigation, writer: GitHubWri
   }
 
   const patch = inv.patch!;
-  const deleted = deletedPaths(patch);
-  if (deleted.length) return `not published: the fix deletes or renames ${deleted.join(', ')}; open that pull request by hand`;
   const paths = inv.attempts.find((a) => a.verified)!.changedFiles;
   const base = new Map(await Promise.all(paths.map(async (path) => [path, await readBase(path)] as const)));
   const applied = applyPatch(patch, base);
@@ -45,11 +43,6 @@ export async function publishInvestigation(inv: Investigation, writer: GitHubWri
     draft: true,
   });
   return `${pr.created ? 'opened' : 'already open'}: draft pull request #${pr.number} (${writer.describe})`;
-}
-
-/** Paths the patch deletes. Patches are made without rename detection, so a rename is a delete and an add. */
-export function deletedPaths(patch: string): string[] {
-  return [...patch.matchAll(/^diff --git a\/(.+) b\/.+\ndeleted file mode/gm)].map((m) => m[1]);
 }
 
 /**
@@ -69,6 +62,7 @@ export function applyPatch(patch: string, base: Map<string, string | null>): { f
     } catch (error) {
       return { refused: `the fix does not apply to the default branch: ${String((error as { stderr?: Buffer }).stderr ?? error).trim()}` };
     }
+    // Patches are made without rename detection, so a rename shows up here as a deleted path too.
     const missing = [...base.keys()].filter((path) => !existsSync(join(dir, path)));
     if (missing.length) return { refused: `the fix deletes or renames ${missing.join(', ')}; open that pull request by hand` };
     return { files: [...base.keys()].map((path) => ({ path, content: readFileSync(join(dir, path), 'utf8') })) };
