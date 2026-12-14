@@ -25,7 +25,7 @@ export interface IssueContext {
 const MARKER = /<!-- flake-warden:test=([0-9a-f]{12}) -->/;
 const TOP_FLAKY = 10;
 
-/** Stable across runs and renames of nothing but the test id, so an issue can be found again. */
+/** Depends only on the test id, so every report finds the same issue again. A renamed test gets a new issue. */
 export function testKey(testId: string): string {
   return createHash('sha1').update(testId).digest('hex').slice(0, 12);
 }
