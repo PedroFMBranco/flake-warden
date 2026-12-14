@@ -9,7 +9,7 @@ const runsOf = (ids: string[], runs: number): Map<string, TestHistory> => new Ma
 
 const canonical = `# Managed by flake-warden. Change it only through a pull request that a human merges.
 - test: "demo/test/a.test.ts :: cart > adds: one item"
-  reason: failed 6 of 30 runs (20%) on 1 commit(s) where it also passed
+  reason: failed 6 of 30 runs (20%) on 1 commit(s) where it also passed, 2 re-run flip(s), 0.5 h lost to re-runs
   issue: 12
   added: 2026-01-05
 - test: "demo/test/b.test.ts :: plain name"
@@ -51,13 +51,13 @@ test('the gate blocks on failures outside the quarantine and only reports the re
 
 test('the quarantine never holds more than 5% of all tests', () => {
   const flakies = ['f1', 'f2', 'f3'].map((id, i) => flaky(id, { failures: 10 - i }));
-  // 3 flaky + 1 broken + 36 stable = 40 tests, so 5% is 2.
-  const d = detection({ flaky: flakies, broken: [broken('b1')], stable: stableIds(36) });
+  // 3 flaky + 1 broken + 37 stable = 41 tests: 5% is 2.05, and the cap never rounds up.
+  const d = detection({ flaky: flakies, broken: [broken('b1')], stable: stableIds(37) });
   const fresh = proposeQuarantine(d, [], { today, history: new Map() });
   assert.deepEqual(fresh.additions.map((a) => a.entry.test), ['f1', 'f2']);
   assert.deepEqual(fresh.heldBack.map((f) => f.testId), ['f3']);
   assert.equal(fresh.capacity, 2);
-  assert.match(fresh.body, /at most 5% of the 40 tests in the window, which is 2\. After this change it holds 2\./);
+  assert.match(fresh.body, /at most 5% of the 41 tests in the window, which is 2\. After this change it holds 2\./);
 
   const full = proposeQuarantine(d, [{ test: 'f1', reason: 'r', added: today }, { test: 'old', reason: 'r', added: today }], { today, history: new Map() });
   assert.deepEqual(full.additions, [], 'an existing entry counts toward the cap');
