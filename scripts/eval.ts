@@ -48,7 +48,7 @@ const planted = manifest.planted.filter((t) => !values.only || t.cause === value
 const repro = vitestRepro();
 const agent = claudeAgent({ model: values.model, budgetUsd: Number(values.budget), timeoutMs: 15 * 60_000 });
 const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-const source = sourceLine(commit, execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }));
+const source = sourceLine(commit, execFileSync('git', ['status', '--porcelain', '--', '.', ':(exclude)eval/results*'], { cwd: root, encoding: 'utf8' }));
 
 interface Row {
   cause: string;
