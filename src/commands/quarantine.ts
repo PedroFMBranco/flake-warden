@@ -80,13 +80,13 @@ export async function run(args: string[]): Promise<void> {
 
   // Named after the change, not the date, so re-running an unmerged proposal finds its open pull request.
   const change = [...proposal.additions.map((a) => `+${a.entry.test}`), ...proposal.removals.map((r) => `-${r.entry.test}`)].sort().join('\n');
-  const pr = await writer.openFilePullRequest({
+  const pr = await writer.openPullRequest({
     branch: `flake-warden/quarantine-${createHash('sha1').update(change).digest('hex').slice(0, 8)}`,
-    path: QUARANTINE_PATH,
-    content: proposal.content,
+    files: [{ path: QUARANTINE_PATH, content: proposal.content }],
     commitMessage: proposal.title,
     title: proposal.title,
     body: proposal.body,
+    draft: false,
   });
   console.log(`${pr.created ? 'opened' : 'already open'} pull request #${pr.number} (${writer.describe}): ${proposal.title}`);
 }

@@ -136,9 +136,11 @@ A rejected attempt resumes the same agent session with the reason, up to three a
 
 A verified fix that changes only test files is a test fix. Any other verified fix, including one that changes test and product code together, is recorded as a product fix with `where` set to `product` or `both`. The eval accepts a fix only when `where` matches the place the answer key names.
 
+With `--live`, a token and `--repo`, a verified fix becomes a draft pull request from the branch `flake-warden/fix-<key>`, where the key is the one in the issue marker. The branch is cut from the default branch head, and the patch is applied to the files there, so a stale checkout cannot revert newer changes. A handoff becomes a comment on the test's issue, found by its marker, with the label `needs-human`. Without `--live`, both are written under `out/github/` by the dry-run writer.
+
 ## The handoff
 
-When the agent gives up, it posts everything it learned on the test's issue, labelled `needs-human`. The person starts where the agent stopped. The handoff holds:
+When the agent gives up, `investigate --live` posts everything it learned on the test's issue, found by its marker, and labels it `needs-human`. With no open issue for the test it posts nothing and says so; `report` opens that issue. The person starts where the agent stopped. The handoff holds:
 
 - the pattern report;
 - a one-line command that reproduces the failure, with its fail rate;

@@ -4,7 +4,7 @@ flake-warden finds flaky tests in GitHub Actions and helps fix them. It earns tr
 
 1. **observe.** It finds flaky and broken tests, opens one issue per test and reports the hours lost to re-runs. No AI is involved.
 2. **quarantine.** It proposes quarantining a flaky test through a pull request that a human merges. A quarantined test still runs, but its failure no longer blocks.
-3. **investigate.** An agent looks for the cause and opens a draft fix, verified by 50 passing runs, or hands the test to a human with everything it learned.
+3. **investigate.** An agent looks for the cause and opens a draft fix pull request, verified by at least 50 passing runs, or comments on the test's issue to hand it to a human with everything it learned.
 
 It never merges anything, never deletes or skips a test, and never touches CI config.
 
@@ -43,9 +43,9 @@ Each command reads history from a census (`--history out/history.jsonl`) or from
 | `flake-warden gate <junit.xml>` | Prints a note for a failing check; exits 1 if a test outside the quarantine failed or the report holds no results | observe |
 | `flake-warden quarantine` | Proposes quarantine additions and removals as a pull request | quarantine |
 | `flake-warden mine` | Compares failed and passed runs of each flaky test and reports what separates them | observe |
-| `flake-warden investigate --test "<id>"` | Lets an agent fix one test, verified by re-runs, or hand it off | investigate |
+| `flake-warden investigate --test "<id>"` | Lets an agent fix one test, verified by re-runs, and opens a draft pull request, or hands it off on the test's issue | investigate |
 
-Run `node src/cli.ts <command>` with no options to see its flags. `report` and `quarantine` are dry runs unless given a token (and `--live` for quarantine); a dry run writes every action as files under `out/github/`.
+Run `node src/cli.ts <command>` with no options to see its flags. `report` is a dry run unless given a token, and `quarantine` and `investigate` unless also given `--live`; a dry run writes every action as files under `out/github/`. `investigate` runs code the agent wrote, so run it in a disposable runner with no secrets, such as a CI job or a container.
 
 The level and the kill switch live in `.flaky/config.yml` in the target repository. The demo workflow in `.github/workflows/ci.yml` shows the setup: it uploads JUnit and run-order reports as `flake-warden-<attempt>-<job>` artifacts and runs `gate` after the tests.
 

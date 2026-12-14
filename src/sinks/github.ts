@@ -22,14 +22,19 @@ export interface NewIssue {
 /** Only the fields given change. `labels` replaces the whole set, as the REST API does. */
 export type IssueChange = Partial<NewIssue>;
 
-/** A pull request that changes exactly one file, on its own branch cut from the default branch head. */
-export interface FilePullRequest {
-  branch: string;
+export interface FileContent {
   path: string;
   content: string;
+}
+
+/** A pull request that writes whole files, on its own branch cut from the default branch head. */
+export interface FilesPullRequest {
+  branch: string;
+  files: FileContent[];
   commitMessage: string;
   title: string;
   body: string;
+  draft: boolean;
 }
 
 export interface PullRequest {
@@ -47,7 +52,9 @@ export interface GitHubWriter {
   updateIssue(number: number, change: IssueChange): Promise<void>;
   /** Pull requests are issues too, so this comments on either. */
   comment(number: number, body: string): Promise<void>;
-  openFilePullRequest(pr: FilePullRequest): Promise<PullRequest>;
+  /** Adds to the labels already there. */
+  addLabels(number: number, labels: string[]): Promise<void>;
+  openPullRequest(pr: FilesPullRequest): Promise<PullRequest>;
 }
 
 interface RestIssue {
@@ -110,7 +117,12 @@ export function githubWriter(token: string, repo: string, options: { base?: stri
       await must('POST', `/repos/${repo}/issues/${number}/comments`, { body });
     },
 
-    async openFilePullRequest(pr) {
+    // docs.github.com/en/rest/issues/labels#add-labels-to-an-issue: appends; PUT would replace them all.
+    async addLabels(number, labels) {
+      await must('POST', `/repos/${repo}/issues/${number}/labels`, { labels });
+    },
+
+    async openPullRequest(pr) {
       const { default_branch: baseBranch } = await must<{ default_branch: string }>('GET', `/repos/${repo}`);
       if (pr.branch === baseBranch) throw new Error(`refusing to write to the default branch ${baseBranch}`);
 
@@ -130,19 +142,24 @@ export function githubWriter(token: string, repo: string, options: { base?: stri
 
       // docs.github.com/en/rest/repos/contents#create-or-update-file-contents: `sha` of the replaced blob is
       // required when the file exists; `branch` defaults to the default branch, so it is always sent.
-      const existing = await call<{ sha: string }>('GET', `/repos/${repo}/contents/${encodePath(pr.path)}?ref=${encodeURIComponent(pr.branch)}`, undefined, true);
-      await must('PUT', `/repos/${repo}/contents/${encodePath(pr.path)}`, {
-        message: pr.commitMessage,
-        content: Buffer.from(pr.content, 'utf8').toString('base64'),
-        branch: pr.branch,
-        ...(existing ? { sha: existing.sha } : {}),
-      });
+      // One commit per file, in order: each PUT moves the branch head the next one builds on.
+      for (const file of pr.files) {
+        const existing = await call<{ sha: string }>('GET', `/repos/${repo}/contents/${encodePath(file.path)}?ref=${encodeURIComponent(pr.branch)}`, undefined, true);
+        await must('PUT', `/repos/${repo}/contents/${encodePath(file.path)}`, {
+          message: pr.commitMessage,
+          content: Buffer.from(file.content, 'utf8').toString('base64'),
+          branch: pr.branch,
+          ...(existing ? { sha: existing.sha } : {}),
+        });
+      }
 
+      // docs.github.com/en/rest/pulls/pulls#create-a-pull-request: `draft` marks a draft pull request.
       const created = await must<{ number: number; html_url: string }>('POST', `/repos/${repo}/pulls`, {
         title: pr.title,
         head: pr.branch,
         base: baseBranch,
         body: pr.body,
+        draft: pr.draft,
       });
       return { number: created.number, url: created.html_url, created: true };
     },
@@ -153,7 +170,8 @@ type Action =
   | { action: 'createIssue'; number: number; title: string; labels: string[]; body: string; file: string }
   | { action: 'updateIssue'; number: number; change: IssueChange; file: string }
   | { action: 'comment'; number: number; body: string; file: string }
-  | { action: 'openPullRequest'; number: number; branch: string; path: string; title: string; body: string; file: string };
+  | { action: 'addLabels'; number: number; labels: string[]; file: string }
+  | { action: 'openPullRequest'; number: number; branch: string; paths: string[]; draft: boolean; title: string; body: string; file: string };
 
 /**
  * Writes every action under `dir` and reads its own earlier issues back as open issues, so a second dry run
@@ -173,6 +191,10 @@ export function dryRunWriter(dir: string): GitHubWriter {
     for (const a of actions()) {
       if (a.action === 'createIssue') byNumber.set(a.number, { number: a.number, title: a.title, body: a.body, labels: a.labels, url: `dry-run#${a.number}` });
       if (a.action === 'updateIssue') Object.assign(byNumber.get(a.number)!, a.change);
+      if (a.action === 'addLabels') {
+        const issue = byNumber.get(a.number)!;
+        issue.labels = [...new Set([...issue.labels, ...a.labels])];
+      }
     }
     return byNumber;
   };
@@ -206,13 +228,22 @@ export function dryRunWriter(dir: string): GitHubWriter {
       record({ action: 'comment', number, body, file }, file, body);
     },
 
-    async openFilePullRequest(pr) {
+    async addLabels(number, labels) {
+      const issue = issues().get(number);
+      if (!issue) throw new Error(`dry run has no issue #${number}`);
+      const file = `issue-${number}.md`;
+      record({ action: 'addLabels', number, labels, file }, file, issueFile({ ...issue, labels: [...new Set([...issue.labels, ...labels])] }));
+    },
+
+    async openPullRequest(pr) {
       const existing = actions().find((a) => a.action === 'openPullRequest' && a.branch === pr.branch);
       if (existing) return { number: existing.number, url: `dry-run#${existing.number}`, created: false };
       const number = nextNumber();
       const file = `pr-${number}.md`;
-      const text = `# ${pr.title}\n\nBranch: ${pr.branch}\nChanges: ${pr.path}\nCommit: ${pr.commitMessage}\n\n---\n\n${pr.body}\n## New ${pr.path}\n\n\`\`\`yaml\n${pr.content}\`\`\`\n`;
-      record({ action: 'openPullRequest', number, branch: pr.branch, path: pr.path, title: pr.title, body: pr.body, file }, file, text);
+      const paths = pr.files.map((f) => f.path);
+      const contents = pr.files.map((f) => `## New ${f.path}\n\n\`\`\`\n${f.content}\`\`\`\n`).join('\n');
+      const text = `# ${pr.title}\n\n${pr.draft ? 'Draft. ' : ''}Branch: ${pr.branch}\nChanges: ${paths.join(', ')}\nCommit: ${pr.commitMessage}\n\n---\n\n${pr.body}\n${contents}`;
+      record({ action: 'openPullRequest', number, branch: pr.branch, paths, draft: pr.draft, title: pr.title, body: pr.body, file }, file, text);
       return { number, url: `dry-run#${number}`, created: true };
     },
   };

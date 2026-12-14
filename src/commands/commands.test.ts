@@ -223,3 +223,20 @@ test('with --github, report and quarantine obey the config on the default branch
     missing.close();
   }
 });
+
+test('investigate --live obeys the config on the default branch, and needs a token and a repository', async () => {
+  const w = workspace('inv-live', 'level: investigate\n');
+  const noToken = fw(['investigate', '--test', 'a.test.ts :: wobbles', '--repo-dir', w.dir, '--out', w.out, '--live', '--repo', 'o/r']);
+  assert.equal(noToken.status, 1);
+  assert.match(noToken.stderr, /--live needs GITHUB_TOKEN and --repo owner\/repo/);
+
+  const remote = await fakeGitHub('level: quarantine\n');
+  try {
+    const r = await fwAsync(['investigate', '--test', 'a.test.ts :: wobbles', '--repo-dir', w.dir, '--out', w.out, '--live', '--repo', 'o/r'], { GITHUB_TOKEN: 'x', GITHUB_API_URL: remote.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /investigate needs level investigate or higher, but .flaky\/config.yml sets level quarantine/);
+    assert.equal(existsSync(w.out), false);
+  } finally {
+    remote.close();
+  }
+});
