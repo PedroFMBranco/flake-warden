@@ -74,19 +74,22 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
   const seen = new Set<number>();
   const cappedDays: string[] = [];
   let listStopped = false;
+  let listedAny = false;
   for (const day of daysBack(since, options.now)) {
     if (listStopped || input.runs.length >= options.maxRuns) break;
     for (let page = 1; page <= API_LIST_CAP / PAGE; page++) {
       const path = `/repos/${repo}/actions/runs?status=completed&created=${day}&exclude_pull_requests=true&per_page=${PAGE}&page=${page}`;
-      // The run list is the one request a scan cannot do without, so its errors are not swallowed.
       let body: { total_count: number; workflow_runs: ApiRun[] };
       try {
         body = await client.json<typeof body>(path, (b) => ({ total_count: b.total_count, workflow_runs: b.workflow_runs.map(pickRun) }));
       } catch (error) {
-        if (!(error instanceof RateLimitStop)) throw error;
+        // Without a first page there is nothing to scan, and its error (such as a 404 for a missing repository) says why.
+        if (!listedAny && !(error instanceof RateLimitStop)) throw error;
+        if (!(error instanceof RateLimitStop)) notes.push(`run list for ${day} page ${page}: ${(error as Error).message}`);
         listStopped = true;
         break;
       }
+      listedAny = true;
       if (page === 1) {
         input.runsReported += body.total_count;
         if (body.total_count > API_LIST_CAP) cappedDays.push(`${day} (${body.total_count >= TOTAL_COUNT_CAP ? `${TOTAL_COUNT_CAP} or more` : body.total_count})`);

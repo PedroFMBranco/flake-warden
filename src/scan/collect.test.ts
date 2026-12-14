@@ -238,3 +238,19 @@ test('a 502 is retried after a pause, and one that persists becomes a short note
   assert.deepEqual(analyse(input).totals.runsRerunExamined, 1);
   assert.deepEqual(input.notes, ['jobs of run 2 attempt 1: GitHub 502 for /repos/o/r/actions/runs/2/attempts/1/jobs?per_page=100&page=1: Server Error']);
 });
+
+test('a missing repository fails the scan, while a later run-list error stops the listing with a note', async () => {
+  const missing = scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: fakeFetch({ [LIST(TODAY)]: () => new Response('{"message":"Not Found"}', { status: 404 }) }).fn });
+  await assert.rejects(collect(missing, options()), /GitHub 404 .*: Not Found/);
+
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 1)] }),
+    [LIST('2026-01-14')]: () => new Response('{"message":"Server Error"}', { status: 500 }),
+  };
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, cacheDir: null, fetch: fakeFetch(routes).fn }), options());
+  assert.equal(input.runs.length, 1);
+  assert.deepEqual(input.notes, [
+    `run list for 2026-01-14 page 1: GitHub 500 for /repos/o/r/actions/runs?status=completed&created=2026-01-14&exclude_pull_requests=true&per_page=100&page=1: Server Error`,
+    'the run list stopped at 1 runs, back to 2026-01-10T10:00:00Z; the window starts 2026-01-01T00:00:00.000Z',
+  ]);
+});
