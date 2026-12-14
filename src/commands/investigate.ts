@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { UsageError } from '../cli-error.ts';
+import { mayWrite, readConfig } from '../config.ts';
 import { claudeAgent } from '../investigate/agent.ts';
 import { investigate } from '../investigate/investigate.ts';
 import { renderHandoff, renderPullRequest } from '../investigate/render.ts';
@@ -12,6 +13,8 @@ export const summary = 'let an agent fix one flaky test, or hand it to a human';
 
 export const usage = `usage:
   flake-warden investigate --test "<file> :: <name>" [options]
+
+Needs level investigate in .flaky/config.yml.
 
 options:
   --pattern-file F     pattern report for the agent to start from
@@ -43,9 +46,15 @@ export async function run(args: string[]): Promise<void> {
     },
   });
   if (!values.test?.includes(' :: ')) throw new UsageError();
+  const repoDir = resolve(values['repo-dir']);
+  const decision = mayWrite(readConfig(repoDir), 'investigate', 'investigate');
+  if (!decision.write) {
+    console.log(decision.reason);
+    return;
+  }
 
   const inv = await investigate({
-    repoDir: resolve(values['repo-dir']),
+    repoDir,
     testId: values.test,
     ...(values['pattern-file'] ? { patternReport: readFileSync(values['pattern-file'], 'utf8') } : {}),
     hide: values.hide,

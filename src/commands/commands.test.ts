@@ -132,3 +132,15 @@ test('gate exits 1 for a failure outside the quarantine and 0 once that test is 
   assert.equal(offRun.status, 1, 'switched off gives back plain CI: every failure blocks');
   assert.match(offRun.stdout, /quarantine is not applied because flake-warden is switched off/);
 });
+
+test('investigate refuses below level investigate, and does nothing when switched off', () => {
+  const low = workspace('inv-quarantine', 'level: quarantine\n');
+  const refused = fw(['investigate', '--test', 'a.test.ts :: wobbles', '--repo-dir', low.dir, '--out', low.out]);
+  assert.equal(refused.status, 0, refused.stderr);
+  assert.match(refused.stdout, /investigate needs level investigate or higher, but .flaky\/config.yml sets level quarantine/);
+  assert.equal(existsSync(low.out), false);
+
+  const off = workspace('inv-off', 'level: investigate\nenabled: false\n');
+  assert.match(fw(['investigate', '--test', 'a.test.ts :: wobbles', '--repo-dir', off.dir, '--out', off.out]).stdout, /switched off/);
+  assert.equal(existsSync(off.out), false);
+});
