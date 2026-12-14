@@ -32,7 +32,7 @@ function investigation(over: Partial<Investigation>): Investigation {
     testId: TEST,
     file: 'test/a.test.ts',
     patternReport: null,
-    repro: { command: 'npx vitest run test/a.test.ts', runs: 50, failures: 12, verifyRuns: 50, samples: [] },
+    repro: { command: 'npx vitest run test/a.test.ts', runs: 50, failures: 12, verifyRuns: 50, verifyCapped: false, samples: [] },
     outcome: 'fix-test',
     where: 'test',
     handoffReason: '',

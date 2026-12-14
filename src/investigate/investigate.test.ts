@@ -80,6 +80,7 @@ test('a fix that passes every verification run becomes a verified test fix with 
   assert.match(agent.prompts[0], /failed 12 of 50 runs/);
   assert.match(agent.prompts[0], /no pattern found/);
   assert.match(renderPullRequest(inv), /Before:\*\* failed 12 of 50/);
+  assert.doesNotMatch(renderPullRequest(inv), /Weaker guarantee/);
 });
 
 test('the agent cannot see hidden paths in its workspace', async () => {
@@ -268,12 +269,13 @@ test('a fix whose verification runs crashed or timed out is rejected', async () 
   assert.match(inv.attempts[0].reason, /1 of 50 runs crashed or hit the time cap/);
 });
 
-test('a rare failure extends the baseline to 200 runs, and the fix must pass enough runs to rule out luck', async () => {
+test('a rare failure extends the baseline to 200 runs, and when the runs needed to rule out luck pass the cap, the pull request says so', async () => {
   const repro = sequenceRepro([{ failures: new Map([[TEST, 1]]) }, { failures: new Map([[TEST, 2]]) }, {}]);
   const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro });
-  assert.deepEqual(repro.calls, [50, 150, 199]);
+  assert.deepEqual(repro.calls, [50, 150, 500]);
   assert.equal(inv.outcome, 'fix-test');
-  assert.deepEqual([inv.repro.runs, inv.repro.failures, inv.repro.verifyRuns], [200, 3, 199]);
+  assert.deepEqual([inv.repro.runs, inv.repro.failures, inv.repro.verifyRuns, inv.repro.verifyCapped], [200, 3, 500, true]);
+  assert.match(renderPullRequest(inv), /\*\*Weaker guarantee:\*\* .* the cap of 500 runs/);
 });
 
 test('fewer than 3 failures in 200 runs is handed off without calling the agent', async () => {
@@ -285,12 +287,14 @@ test('fewer than 3 failures in 200 runs is handed off without calling the agent'
   assert.equal(agent.prompts.length, 0);
 });
 
-test('verification runs make a no-op change pass by luck under 5% of the time, capped at 500', () => {
-  assert.equal(verificationRuns(50, 12 / 50), 50);
-  assert.equal(verificationRuns(50, 3 / 200), 199);
-  assert.ok((1 - 3 / 200) ** 199 < 0.05 && (1 - 3 / 200) ** 198 >= 0.05);
-  assert.equal(verificationRuns(50, 0.001), 500);
-  assert.equal(verificationRuns(600, 0.5), 600);
+test('verification runs use a low estimate of the fail rate and split 5% over the attempts, capped at 500', () => {
+  assert.deepEqual(verificationRuns(50, 12, 50, 3), { runs: 50, capped: false });
+  const low = (20 - 2 * Math.sqrt(20)) / 200;
+  assert.deepEqual(verificationRuns(50, 20, 200, 3), { runs: 73, capped: false });
+  assert.ok((1 - low) ** 73 < 0.05 / 3 && (1 - low) ** 72 >= 0.05 / 3);
+  assert.deepEqual(verificationRuns(50, 20, 200, 1), { runs: 53, capped: false });
+  assert.deepEqual(verificationRuns(50, 3, 200, 1), { runs: 500, capped: true });
+  assert.deepEqual(verificationRuns(600, 25, 50, 3), { runs: 600, capped: false });
 });
 
 test('weakening rejects runner config changes anywhere, inline timeouts and try/catch in tests', () => {

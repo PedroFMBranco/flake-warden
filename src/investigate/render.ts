@@ -16,7 +16,7 @@ export function renderPullRequest(inv: Investigation): string {
 
 **Before:** failed ${inv.repro.failures} of ${inv.repro.runs} runs of \`${inv.repro.command}\`.
 **After:** ${fix.reason}.
-
+${inv.repro.verifyCapped ? `\n**Weaker guarantee:** the test failed so rarely that verification stopped at the cap of ${inv.repro.verifyRuns} runs, fewer than it takes to rule out luck at 5%. A change that fixes nothing could have passed them.\n` : ''}
 **Cause:** ${fix.report?.cause || 'not stated by the agent'}
 
 **Change:** ${fix.report?.summary || 'see the diff'} (${inv.where === 'test' ? 'test code' : inv.where === 'product' ? 'product code' : 'test and product code'}: ${fix.changedFiles.join(', ')})

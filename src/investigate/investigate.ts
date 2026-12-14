@@ -32,8 +32,11 @@ export interface Investigation {
   testId: string;
   file: string;
   patternReport: string | null;
-  /** `runs` and `failures` are the baseline; `verifyRuns` is how many runs a fix had to pass. */
-  repro: { command: string; runs: number; failures: number; verifyRuns: number; samples: Failure[] };
+  /**
+   * `runs` and `failures` are the baseline; `verifyRuns` is how many runs a fix had to pass. `verifyCapped` is true
+   * when the cap of 500 cut that number, so a change that fixes nothing passes by luck more often than intended.
+   */
+  repro: { command: string; runs: number; failures: number; verifyRuns: number; verifyCapped: boolean; samples: Failure[] };
   outcome: Outcome;
   where: Where | null;
   /** Why the agent handed off, or why its fix did not count. Empty for a verified fix. */
@@ -63,12 +66,15 @@ export const MAX_BASELINE_RUNS = 200;
 export const MAX_VERIFY_RUNS = 500;
 
 /**
- * Runs a fix must pass so that a change that fixes nothing passes by luck less than 5% of the time:
- * (1 - p)^n < 0.05 for the baseline fail rate p. Never fewer than asked for.
+ * Runs a fix must pass so that a change that fixes nothing passes by luck less than 5% of the time over all
+ * attempts: (1 - p)^n < 0.05 / attempts. p is a low estimate of the baseline fail rate, two standard deviations
+ * under the count, so a lucky baseline cannot shorten verification. Never fewer than asked for, at most 500.
  */
-export function verificationRuns(minimum: number, failRate: number): number {
-  const needed = failRate >= 1 ? 0 : Math.ceil(Math.log(0.05) / Math.log(1 - failRate));
-  return Math.max(minimum, Math.min(MAX_VERIFY_RUNS, needed));
+export function verificationRuns(minimum: number, failures: number, runs: number, maxAttempts: number): { runs: number; capped: boolean } {
+  const low = Math.max(failures - 2 * Math.sqrt(failures), 1) / runs;
+  const needed = low >= 1 ? 0 : Math.ceil(Math.log(0.05 / maxAttempts) / Math.log(1 - low));
+  const chosen = Math.max(minimum, Math.min(MAX_VERIFY_RUNS, needed));
+  return { runs: chosen, capped: chosen < needed };
 }
 
 export async function investigate(options: InvestigateOptions): Promise<Investigation> {
@@ -89,7 +95,7 @@ async function run(options: InvestigateOptions, ws: Workspace, file: string, sta
     baseline = mergeRepro(baseline, await options.repro.run(file, MAX_BASELINE_RUNS - baseline.runs, ws.dir));
   }
   const baseFailures = baseline.failures.get(testId) ?? 0;
-  const verifyRuns = verificationRuns(runs, baseFailures / Math.max(1, baseline.runs));
+  const { runs: verifyRuns, capped: verifyCapped } = verificationRuns(runs, baseFailures, Math.max(1, baseline.runs), options.maxAttempts);
   // A fix may not stop any test from running, not only the target: deleting a polluter would also "fix" it.
   const required = [...baseline.ran].filter(([, n]) => n === baseline.runs).map(([id]) => id);
   const attempts: Attempt[] = [];
@@ -97,7 +103,7 @@ async function run(options: InvestigateOptions, ws: Workspace, file: string, sta
     testId,
     file,
     patternReport: options.patternReport ?? null,
-    repro: { command: options.repro.command(file), runs: baseline.runs, failures: baseFailures, verifyRuns, samples: baseline.samples.get(testId) ?? [] },
+    repro: { command: options.repro.command(file), runs: baseline.runs, failures: baseFailures, verifyRuns, verifyCapped, samples: baseline.samples.get(testId) ?? [] },
     outcome,
     where,
     handoffReason,
