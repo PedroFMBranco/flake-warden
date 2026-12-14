@@ -1,0 +1,63 @@
+{
+  "testId": "demo/test/orders.test.ts :: orders > finds an order by id right after saving it",
+  "file": "demo/test/orders.test.ts",
+  "patternReport": null,
+  "repro": {
+    "command": "npx vitest run demo/test/orders.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 22,
+    "samples": [
+      {
+        "message": "expected undefined to deeply equal { id: 'ord-000002', …(5) }",
+        "stack": [
+          "❯ demo/test/orders.test.ts:39:43"
+        ]
+      },
+      {
+        "message": "expected undefined to deeply equal { id: 'ord-000003', …(5) }",
+        "stack": [
+          "❯ demo/test/orders.test.ts:39:43"
+        ]
+      },
+      {
+        "message": "expected undefined to deeply equal { id: 'ord-000002', …(5) }",
+        "stack": [
+          "❯ demo/test/orders.test.ts:39:43"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-test",
+  "where": "test",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 22 of 50)",
+      "changedFiles": [
+        "demo/test/orders.test.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.0385447,
+      "deniedTools": [
+        "Bash: for i in $(seq 1 15); do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests \" ; done"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "test",
+        "cause": "The test called repo.save(order) without awaiting it, so findById could run before the async write finished and return undefined.",
+        "summary": "Added the missing `await` to repo.save(order) in demo/test/orders.test.ts:38. The assertion is unchanged. One shuffled run passed; I could not run the 50-run loop in this sandbox.",
+        "hypotheses": [],
+        "ruledOut": [
+          "Product code in demo/src/orders.ts: save and findById correctly return the db promises, so the repo is not at fault",
+          "Shared module-level repo state: the failing test uses its own unique order id, so other tests cannot clobber it"
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/test/orders.test.ts b/demo/test/orders.test.ts\nindex 57d3410..58895d9 100644\n--- a/demo/test/orders.test.ts\n+++ b/demo/test/orders.test.ts\n@@ -35,7 +35,7 @@ describe('orders', () => {\n \n   test('finds an order by id right after saving it', async () => {\n     const order = newOrder('cust-9', new Cart().add('MUG').add('CAP'));\n-    repo.save(order);\n+    await repo.save(order);\n     expect(await repo.findById(order.id)).toEqual(order);\n   });\n });\n",
+  "costUsd": 0.0385447,
+  "durationMs": 27464
+}

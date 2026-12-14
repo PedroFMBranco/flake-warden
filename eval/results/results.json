@@ -1,0 +1,137 @@
+[
+  {
+    "cause": "missing-await",
+    "testId": "demo/test/orders.test.ts :: orders > finds an order by id right after saving it",
+    "expectedPath": "trace",
+    "expectedSignal": null,
+    "mined": {
+      "verdict": "no-pattern",
+      "topSignal": null,
+      "summary": "demo/test/orders.test.ts :: orders > finds an order by id right after saving it failed 15 of 50 runs. No pattern found: none of 18 hypotheses (tests that ran before it in its file, its duration, the phase of its start time) separated failed from passed runs at corrected p < 0.01. The closest call (duration-near-timeout, corrected p = 0.304): Failed runs took 2.7 ms to 7.5 ms, passed runs 1.7 ms to 7 ms; 7 of 15 failures took 5.7 ms or more, and 30 of 35 passes took less. Work from the failure messages and stack traces."
+    },
+    "minerCorrect": true,
+    "outcome": "fix-test",
+    "where": "test",
+    "outcomeAcceptable": true,
+    "fixInRightPlace": true,
+    "confirmed": {
+      "runs": 200,
+      "failures": 0
+    },
+    "attempts": 1,
+    "costUsd": 0.0488976,
+    "minutes": 0.4619333333333333
+  },
+  {
+    "cause": "shared-state",
+    "testId": "demo/test/stock.test.ts :: stock > does not raise a low-stock alert after a regular sale",
+    "expectedPath": "pattern",
+    "expectedSignal": "tests-run-before",
+    "mined": {
+      "verdict": "pattern",
+      "topSignal": "tests-run-before",
+      "summary": "demo/test/stock.test.ts :: stock > does not raise a low-stock alert after a regular sale failed 11 of 50 runs. Pattern found (tests-run-before, corrected p = 8.0e-4, 16 hypotheses tested): It fails more often when \"demo/test/stock.test.ts :: stock > lowers the stock level after a sale\" ran earlier in the file: 11/19 of those runs failed, against 0/31 of the others. Also (duration-near-timeout, corrected p = 8.0e-4): Failed runs took 1.5 ms to 2.9 ms, passed runs 0.1 ms to 1.3 ms; 11 of 11 failures took 1.5 ms or more, and 39 of 39 passes took less. Reproduce the failure under that condition first, then without it."
+    },
+    "minerCorrect": true,
+    "outcome": "fix-test",
+    "where": "test",
+    "outcomeAcceptable": true,
+    "fixInRightPlace": true,
+    "confirmed": {
+      "runs": 200,
+      "failures": 0
+    },
+    "attempts": 1,
+    "costUsd": 0.0537618,
+    "minutes": 0.5433333333333333
+  },
+  {
+    "cause": "order-dependence",
+    "testId": "demo/test/orders.test.ts :: orders > cancels a placed order",
+    "expectedPath": "pattern",
+    "expectedSignal": "tests-run-before",
+    "mined": {
+      "verdict": "pattern",
+      "topSignal": "tests-run-before",
+      "summary": "demo/test/orders.test.ts :: orders > cancels a placed order failed 13 of 50 runs. Pattern found (tests-run-before, corrected p = 9.0e-4, 18 hypotheses tested): It fails more often when \"demo/test/orders.test.ts :: orders > stores the discounted total on the order\" had not run earlier in the file: 13/18 of those runs failed, against 0/32 of the others. Reproduce the failure under that condition first, then without it."
+    },
+    "minerCorrect": true,
+    "outcome": "fix-test",
+    "where": "test",
+    "outcomeAcceptable": true,
+    "fixInRightPlace": true,
+    "confirmed": {
+      "runs": 200,
+      "failures": 0
+    },
+    "attempts": 1,
+    "costUsd": 0.05226130000000001,
+    "minutes": 0.5735833333333333
+  },
+  {
+    "cause": "unmocked-clock",
+    "testId": "demo/test/rate-limit.test.ts :: rate limit > rejects the fourth request from a customer within one window",
+    "expectedPath": "pattern",
+    "expectedSignal": "wall-clock",
+    "mined": {
+      "verdict": "pattern",
+      "topSignal": "wall-clock",
+      "summary": "demo/test/rate-limit.test.ts :: rate limit > rejects the fourth request from a customer within one window failed 13 of 50 runs. Pattern found (wall-clock, corrected p = 6.0e-4, 12 hypotheses tested): Failures cluster around 44.8 ms into a 50 ms clock period counted from the Unix epoch: 13/25 of runs that started within 12.5 ms of that point failed, against 0/25 of the others. Reproduce the failure under that condition first, then without it."
+    },
+    "minerCorrect": true,
+    "outcome": "fix-test",
+    "where": "test",
+    "outcomeAcceptable": true,
+    "fixInRightPlace": true,
+    "confirmed": {
+      "runs": 200,
+      "failures": 0
+    },
+    "attempts": 1,
+    "costUsd": 0.053067,
+    "minutes": 0.5350833333333334
+  },
+  {
+    "cause": "unmocked-network",
+    "testId": "demo/test/shipping.test.ts :: shipping > quotes a domestic parcel by weight",
+    "expectedPath": "pattern",
+    "expectedSignal": "duration-near-timeout",
+    "mined": {
+      "verdict": "pattern",
+      "topSignal": "duration-near-timeout",
+      "summary": "demo/test/shipping.test.ts :: shipping > quotes a domestic parcel by weight failed 11 of 50 runs. Pattern found (duration-near-timeout, corrected p = 7.0e-4, 14 hypotheses tested): Failed runs took 52.9 ms to 54.8 ms, passed runs 16.8 ms to 50.6 ms; 11 of 11 failures took 52.9 ms or more, and 39 of 39 passes took less. Reproduce the failure under that condition first, then without it."
+    },
+    "minerCorrect": true,
+    "outcome": "fix-test",
+    "where": "test",
+    "outcomeAcceptable": true,
+    "fixInRightPlace": true,
+    "confirmed": {
+      "runs": 200,
+      "failures": 0
+    },
+    "attempts": 1,
+    "costUsd": 0.0494816,
+    "minutes": 0.5153333333333333
+  },
+  {
+    "cause": "product-race",
+    "testId": "demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two customers checking out together",
+    "expectedPath": "trace",
+    "expectedSignal": null,
+    "mined": {
+      "verdict": "no-pattern",
+      "topSignal": null,
+      "summary": "demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two customers checking out together failed 9 of 50 runs. No pattern found: none of 14 hypotheses (tests that ran before it in its file, its duration, the phase of its start time) separated failed from passed runs at corrected p < 0.01. The closest call (duration-near-timeout, corrected p = 0.092): Failed runs took 37.3 ms to 47.7 ms, passed runs 27 ms to 49.4 ms; 6 of 9 failures took 40.7 ms or more, and 33 of 41 passes took less. Work from the failure messages and stack traces."
+    },
+    "minerCorrect": true,
+    "outcome": "handoff",
+    "where": null,
+    "outcomeAcceptable": true,
+    "fixInRightPlace": null,
+    "confirmed": null,
+    "attempts": 1,
+    "costUsd": 0.037854,
+    "minutes": 0.3994666666666667
+  }
+]

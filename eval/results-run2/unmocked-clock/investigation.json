@@ -1,0 +1,72 @@
+{
+  "testId": "demo/test/rate-limit.test.ts :: rate limit > rejects the fourth request from a customer within one window",
+  "file": "demo/test/rate-limit.test.ts",
+  "patternReport": "demo/test/rate-limit.test.ts :: rate limit > rejects the fourth request from a customer within one window failed 6 of 50 runs. Pattern found (wall-clock, corrected p = 6.0e-4, 12 hypotheses tested): Failures cluster around 45.4 ms into a 50 ms clock period counted from the Unix epoch: 6/22 of runs that started within 12.5 ms of that point failed, against 0/28 of the others. Reproduce the failure under that condition first, then without it.",
+  "repro": {
+    "command": "npx vitest run demo/test/rate-limit.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 10,
+    "samples": [
+      {
+        "message": "promise resolved \"undefined\" instead of rejecting",
+        "stack": [
+          "❯ demo/test/rate-limit.test.ts:24:45"
+        ]
+      },
+      {
+        "message": "promise resolved \"undefined\" instead of rejecting",
+        "stack": [
+          "❯ demo/test/rate-limit.test.ts:24:45"
+        ]
+      },
+      {
+        "message": "promise resolved \"undefined\" instead of rejecting",
+        "stack": [
+          "❯ demo/test/rate-limit.test.ts:24:45"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-test",
+  "where": "test",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 10 of 50)",
+      "changedFiles": [
+        "demo/test/rate-limit.test.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.0523383,
+      "deniedTools": [
+        "Bash: for i in $(seq 1 15); do npx vitest run demo/test/rate-limit.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests \" ; done | sort | uniq -c"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "test",
+        "cause": "The test used the real clock with epoch-aligned 50 ms rate-limit windows, so a window boundary falling during the ~1-4 ms-per-call DB latency reset the counter and the fourth request was not rejected.",
+        "summary": "Froze Date with vi.useFakeTimers({toFake:['Date']}) and a fixed system time in the test, leaving the assertion unchanged. Passed 3 of 3 shuffled runs; I did not run 50 and did not reproduce the failure before the fix.",
+        "hypotheses": [
+          {
+            "text": "Window boundary crossed between the four calls due to DB latency",
+            "files": [
+              "demo/src/rate-limit.ts:19",
+              "demo/test/rate-limit.test.ts:21",
+              "demo/src/db.ts:17"
+            ]
+          }
+        ],
+        "ruledOut": [
+          "Test order or shared state: the limiter is created per test, and the shuffle only matters through timing",
+          "Limiter logic bug: the count and compare logic is correct within a single window"
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/test/rate-limit.test.ts b/demo/test/rate-limit.test.ts\nindex 0160a0b..13355ec 100644\n--- a/demo/test/rate-limit.test.ts\n+++ b/demo/test/rate-limit.test.ts\n@@ -19,6 +19,10 @@ afterEach(() => {\n \n describe('rate limit', () => {\n   test('rejects the fourth request from a customer within one window', async () => {\n+    // Freeze the clock so a real window boundary cannot fall between calls\n+    // while the db round trips are in flight.\n+    vi.useFakeTimers({ toFake: ['Date'] });\n+    vi.setSystemTime(new Date('2026-03-01T10:00:00.000Z'));\n     const lookup = limitedLookup(3, 50);\n     for (const sku of ['MUG', 'TEE', 'CAP']) await lookup('cust-1', sku);\n     await expect(lookup('cust-1', 'POSTER')).rejects.toThrow(RateLimitError);\n",
+  "costUsd": 0.0523383,
+  "durationMs": 28342
+}

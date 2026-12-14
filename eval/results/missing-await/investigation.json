@@ -1,0 +1,70 @@
+{
+  "testId": "demo/test/orders.test.ts :: orders > finds an order by id right after saving it",
+  "file": "demo/test/orders.test.ts",
+  "patternReport": "demo/test/orders.test.ts :: orders > finds an order by id right after saving it failed 15 of 50 runs. No pattern found: none of 18 hypotheses (tests that ran before it in its file, its duration, the phase of its start time) separated failed from passed runs at corrected p < 0.01. The closest call (duration-near-timeout, corrected p = 0.304): Failed runs took 2.7 ms to 7.5 ms, passed runs 1.7 ms to 7 ms; 7 of 15 failures took 5.7 ms or more, and 30 of 35 passes took less. Work from the failure messages and stack traces.",
+  "repro": {
+    "command": "npx vitest run demo/test/orders.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 18,
+    "samples": [
+      {
+        "message": "expected undefined to deeply equal { id: 'ord-000001', …(5) }",
+        "stack": [
+          "❯ demo/test/orders.test.ts:39:43"
+        ]
+      },
+      {
+        "message": "expected undefined to deeply equal { id: 'ord-000005', …(5) }",
+        "stack": [
+          "❯ demo/test/orders.test.ts:39:43"
+        ]
+      },
+      {
+        "message": "expected undefined to deeply equal { id: 'ord-000005', …(5) }",
+        "stack": [
+          "❯ demo/test/orders.test.ts:39:43"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-test",
+  "where": "test",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 18 of 50)",
+      "changedFiles": [
+        "demo/test/orders.test.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.0488976,
+      "deniedTools": [
+        "Bash: for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"^\\s+Tests \"; done"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "test",
+        "cause": "The test called repo.save(order) without await, so findById could run before the async db write finished and return undefined.",
+        "summary": "Added the missing await on repo.save in 'finds an order by id right after saving it' (demo/test/orders.test.ts:38). The assertion is unchanged. Two of three shuffled runs afterwards passed fully; the third failed on a different, order-dependent test ('cancels a placed order'), which I did not change.",
+        "hypotheses": [
+          {
+            "text": "Missing await on repo.save causes a race with findById",
+            "files": [
+              "demo/test/orders.test.ts:38"
+            ]
+          }
+        ],
+        "ruledOut": [
+          "Product code in demo/src/orders.ts: save returns the db.set promise correctly and findById reads the same key",
+          "Duration or test-order correlation: the pattern report found none, consistent with a timing race on an unawaited promise"
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/test/orders.test.ts b/demo/test/orders.test.ts\nindex 57d3410..58895d9 100644\n--- a/demo/test/orders.test.ts\n+++ b/demo/test/orders.test.ts\n@@ -35,7 +35,7 @@ describe('orders', () => {\n \n   test('finds an order by id right after saving it', async () => {\n     const order = newOrder('cust-9', new Cart().add('MUG').add('CAP'));\n-    repo.save(order);\n+    await repo.save(order);\n     expect(await repo.findById(order.id)).toEqual(order);\n   });\n });\n",
+  "costUsd": 0.0488976,
+  "durationMs": 27716
+}

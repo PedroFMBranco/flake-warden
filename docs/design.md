@@ -60,6 +60,64 @@ Plain JUnit XML has no run order and no start times. The pattern miner in M4 nee
 
 The reader has been tested only against responses shaped like the REST docs, and against a real Vitest report zipped locally. It has not run against live GitHub, and `.github/workflows/ci.yml` has never run.
 
+## Configuration
+
+`.flaky/config.yml` in the target repository holds the level and the kill switch:
+
+```yaml
+level: observe        # observe | quarantine | investigate
+enabled: true
+```
+
+A missing file means `observe`, enabled. An unknown level or an unknown key is an error, so a misspelled kill switch cannot leave the tool on. With `enabled: false`, `report` and `quarantine` write nothing and say so, and `gate` applies no quarantine, so every failure blocks. A command that needs a higher level than the file sets refuses and writes nothing.
+
+## Issues and the weekly summary
+
+`report` opens one issue per flaky test (label `flaky-test`) and one per broken test (label `broken-test`). Each body starts with `<!-- flake-warden:test=<first 12 hex chars of sha1(test id)> -->`, and later runs find the issue by that marker and update it. Running `report` twice in a row creates nothing the second time. It never closes an issue; a test that stops being flaky shows up under "No longer flaky" in the summary instead. If GitHub drops the labels on a new issue, because the token lacks push access, the report stops rather than open duplicates on later runs.
+
+`gate` prints a note for a failing check, with each failed test marked as a new failure, broken, known flaky or quarantined. New failures come first, because they are the ones to look at.
+
+## Quarantine
+
+`.flaky/quarantine.yml` is a list sorted by test id, so diffs stay small:
+
+```yaml
+# Managed by flake-warden. Change it only through a pull request that a human merges.
+- test: "demo/test/orders.test.ts :: orders > finds an order by id right after saving it"
+  reason: failed 9 of 30 runs (30%) on 1 commit(s) where it also passed
+  issue: 1
+  added: 2026-12-14
+```
+
+- A proposal adds flaky tests that are not yet quarantined and have at least 3 failures, most expensive first.
+- It never adds a broken test.
+- The quarantine holds at most 5% of all tests in the window, rounded down, and one proposal adds at most 3.
+- It removes a quarantined test that passed each of at least 20 runs, and one that is now broken, so a real failure cannot hide there.
+- Every change is a pull request from its own branch. flake-warden never writes to the default branch and never merges.
+- `gate` applies a merged quarantine at every level. A quarantined test still runs; its failure is reported but does not block.
+
+## Pattern miner
+
+The pattern miner reads run history with run order: each test's position in its file, the test that ran just before it, and its start time. Census and the run-order reporter in the demo workflow write this. Plain JUnit has none of it, so the GitHub reader cannot feed the miner yet.
+
+For one flaky test it tests three kinds of hypothesis.
+
+- **Tests run before.** For every other test in the same file, does the test fail more often when that test ran earlier, or ran immediately before? Both directions count, because a test can also fail when a setup test did not run.
+- **Duration.** Are failed runs slower than passed runs? This is reported only when a cut exists that at least 80% of failures reach and at least 90% of passes stay below, which is what a timeout looks like.
+- **Wall clock.** Do failures cluster at one phase of a clock period? The periods are a 1-2-5 ladder from 10 ms to 10 s plus the minute, the hour and the day, each kept only when the history spans at least two of them.
+
+Every hypothesis gets a p-value from the same permutation test, which shuffles which runs failed 19,999 times. Holm's correction runs over every hypothesis tested for that test, and a signal is reported only below an adjusted 0.01. These thresholds were fixed in a commit before the miner saw any census data. With 50 runs the smallest possible adjusted p-value is about 1e-3, so a p-value at that level means "at or below". Order and start time are known before the test runs, but duration is measured after it, and failing can itself make a test slower. So an order or clock signal ranks above a duration signal; this one rule was added after looking at data, and fresh histories did not show that it helps.
+
+On four censuses of 50 runs, the miner found the expected signal for both order-dependent tests and the network timeout every time. Both trace tests came out with no pattern every time. The clock test was found in 3 of 4: with 5 to 11 failures its phase signal sits close to the threshold. The duration signal also fires when failing just takes longer: about 1 ms extra on the shared-state test in all four censuses, and on the clock test in two. With random failure labels on the stable tests, 0.7% of reports had a signal. `npm run check:miner` reproduces these numbers.
+
+## The investigator
+
+`investigate` copies the repository into a throwaway workspace and hides the paths it is told to hide, such as the answer key. It runs the test's file 50 times with a new random order each time, to measure the fail rate before any change. A test that never fails there is handed off without calling the agent.
+
+The agent is a headless Claude Code run in restricted mode. Its file tools stay inside the workspace, the only command it can run is the test runner, and it has no web tool and no MCP server. It gets the test id, the fail rate, the repro command, the pattern report and the recent failures, and it ends with a JSON verdict: fix or handoff, where, the cause, and ranked hypotheses.
+
+The harness, not the agent, decides whether a fix counts. The test must pass every one of 50 runs, it must run in each of them, and no test in the file that never failed before may start failing. A change that adds skips, retries or longer timeouts to a test file is rejected. A rejected attempt resumes the same agent session with the reason, up to three attempts and a spending cap per attempt. Then it hands off.
+
 ## The handoff
 
 When the agent gives up, it posts everything it learned on the test's issue, labelled `needs-human`. The person starts where the agent stopped. The handoff holds:
@@ -99,7 +157,7 @@ On the demo suite, the eval scores each planted test on three questions. Did the
 |---|---|---|
 | M0 | Demo suite with six planted causes, census script, run history, answer key | done |
 | M1 | Detector: reads GitHub Actions runs and JUnit XML, flags flaky and broken tests, scores hours lost | done, not yet run against live GitHub |
-| M2 | Reporter: one issue per flaky test, weekly summary, a "known flaky" note on failing CI checks | next |
-| M3 | Quarantine through `.flaky/quarantine.yml`, changed only by pull request | |
-| M4 | Pattern miner and investigator agent, with fix or handoff | |
-| M5 | Eval run on the demo suite, results published per cause | |
+| M2 | Reporter: one issue per flaky test, weekly summary, a "known flaky" note on failing CI checks | done, dry runs only |
+| M3 | Quarantine through `.flaky/quarantine.yml`, changed only by pull request | done, dry runs only |
+| M4 | Pattern miner and investigator agent, with fix or handoff | done |
+| M5 | Eval run on the demo suite, results published per cause | done, see [eval/results](../eval/results/README.md) |

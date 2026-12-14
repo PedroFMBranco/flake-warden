@@ -1,0 +1,24 @@
+diff --git a/demo/test/stock.test.ts b/demo/test/stock.test.ts
+index a5cecf5..864a975 100644
+--- a/demo/test/stock.test.ts
++++ b/demo/test/stock.test.ts
+@@ -1,4 +1,4 @@
+-import { describe, expect, test } from 'vitest';
++import { beforeEach, describe, expect, test } from 'vitest';
+ import {
+   InsufficientStockError,
+   lowStockAlerts,
+@@ -9,6 +9,13 @@ import {
+ } from '../src/stock.ts';
+ 
+ describe('stock', () => {
++  // Module state is shared across tests; restore starting levels (this also
++  // clears any low-stock flags) so results don't depend on test order.
++  beforeEach(() => {
++    setStockLevel('MUG', 6);
++    setStockLevel('CAP', 8);
++  });
++
+   test('lowers the stock level after a sale', () => {
+     const before = stockLevel('MUG');
+     recordSale('MUG', 1);

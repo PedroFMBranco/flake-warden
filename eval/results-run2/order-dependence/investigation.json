@@ -1,0 +1,63 @@
+{
+  "testId": "demo/test/orders.test.ts :: orders > cancels a placed order",
+  "file": "demo/test/orders.test.ts",
+  "patternReport": "demo/test/orders.test.ts :: orders > cancels a placed order failed 13 of 50 runs. Pattern found (tests-run-before, corrected p = 9.0e-4, 18 hypotheses tested): It fails more often when \"demo/test/orders.test.ts :: orders > saves a new order with status placed\" had not run earlier in the file: 13/24 of those runs failed, against 0/26 of the others. Reproduce the failure under that condition first, then without it.",
+  "repro": {
+    "command": "npx vitest run demo/test/orders.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 11,
+    "samples": [
+      {
+        "message": "Cannot read properties of undefined (reading 'id')",
+        "stack": [
+          "❯ demo/test/orders.test.ts:32:29"
+        ]
+      },
+      {
+        "message": "Cannot read properties of undefined (reading 'id')",
+        "stack": [
+          "❯ demo/test/orders.test.ts:32:29"
+        ]
+      },
+      {
+        "message": "Cannot read properties of undefined (reading 'id')",
+        "stack": [
+          "❯ demo/test/orders.test.ts:32:29"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-test",
+  "where": "test",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 11 of 50)",
+      "changedFiles": [
+        "demo/test/orders.test.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.0431719,
+      "deniedTools": [
+        "Bash: for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"✗|×|FAIL|Tests \"; done",
+        "Bash: for i in 1 2 3 4 5 6 7 8; do npx vitest run demo/test/orders.test.ts --sequence.shuffle 2>&1 | grep -E \"×\"; done; echo done"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "test",
+        "cause": "The cancel test took the first of listByCustomer('cust-7') from a shared repo, which is empty when no earlier test has saved a cust-7 order, so under shuffle it got undefined.",
+        "summary": "The cancel test now creates and saves its own order before cancelling it, with the assertion unchanged. The target test passed in the shuffled runs I did. A different test (finds an order by id right after saving it) is also flaky because repo.save at line 38 is not awaited; I did not change it.",
+        "hypotheses": [],
+        "ruledOut": [
+          "product code in orders.ts: the repo behaves correctly, and the failure came from the test depending on state left by other tests"
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/test/orders.test.ts b/demo/test/orders.test.ts\nindex 57d3410..7db9212 100644\n--- a/demo/test/orders.test.ts\n+++ b/demo/test/orders.test.ts\n@@ -28,7 +28,8 @@ describe('orders', () => {\n   });\n \n   test('cancels a placed order', async () => {\n-    const [order] = await repo.listByCustomer('cust-7');\n+    const order = newOrder('cust-cancel', new Cart().add('MUG'));\n+    await repo.save(order);\n     await repo.cancel(order.id);\n     expect((await repo.findById(order.id))?.status).toBe('cancelled');\n   });\n",
+  "costUsd": 0.0431719,
+  "durationMs": 30361
+}

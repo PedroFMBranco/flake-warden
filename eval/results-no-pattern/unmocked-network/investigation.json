@@ -1,0 +1,63 @@
+{
+  "testId": "demo/test/shipping.test.ts :: shipping > quotes a domestic parcel by weight",
+  "file": "demo/test/shipping.test.ts",
+  "patternReport": null,
+  "repro": {
+    "command": "npx vitest run demo/test/shipping.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 11,
+    "samples": [
+      {
+        "message": "expected { cents: 795, source: 'flat' } to deeply equal { cents: 625, source: 'carrier' }",
+        "stack": [
+          "❯ demo/test/shipping.test.ts:31:56"
+        ]
+      },
+      {
+        "message": "expected { cents: 795, source: 'flat' } to deeply equal { cents: 625, source: 'carrier' }",
+        "stack": [
+          "❯ demo/test/shipping.test.ts:31:56"
+        ]
+      },
+      {
+        "message": "expected { cents: 795, source: 'flat' } to deeply equal { cents: 625, source: 'carrier' }",
+        "stack": [
+          "❯ demo/test/shipping.test.ts:31:56"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-test",
+  "where": "test",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 11 of 50)",
+      "changedFiles": [
+        "demo/test/shipping.test.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.048243400000000006,
+      "deniedTools": [
+        "Bash: for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do npx vitest run demo/test/shipping.test.ts --sequence.shuffle 2>&1 | grep -E \"^\\s*Tests \" ; done | sort | uniq -c"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "test",
+        "cause": "The test used the real carrier source, which sleeps a random 15-65 ms, against a 50 ms timeout, so it fell back to the flat rate whenever the delay exceeded 50 ms.",
+        "summary": "Injected a deterministic rateSource (async p => carrierPrice(p)) in the domestic-parcel test; the assertion is unchanged. Passed on one shuffled run; the 50-run check was not repeated.",
+        "hypotheses": [],
+        "ruledOut": [
+          "test ordering or shared state: the failures come from the random delay in fetchCarrierRate versus the 50 ms timeout",
+          "a bug in the product timeout logic: the fallback to the flat rate is the intended behaviour"
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/test/shipping.test.ts b/demo/test/shipping.test.ts\nindex cd706d3..b932878 100644\n--- a/demo/test/shipping.test.ts\n+++ b/demo/test/shipping.test.ts\n@@ -28,7 +28,10 @@ describe('shipping', () => {\n \n   test('quotes a domestic parcel by weight', async () => {\n     const parcel = { weightGrams: 470, country: 'PT' };\n-    expect(await createShippingQuoter().quote(parcel)).toEqual({\n+    // Inject a deterministic source: the default one sleeps 15-65 ms at random\n+    // against a 50 ms timeout, so it sometimes (legitimately) falls back to flat.\n+    const quoter = createShippingQuoter({ rateSource: async (p) => carrierPrice(p) });\n+    expect(await quoter.quote(parcel)).toEqual({\n       cents: carrierPrice(parcel),\n       source: 'carrier',\n     });\n",
+  "costUsd": 0.048243400000000006,
+  "durationMs": 26835
+}

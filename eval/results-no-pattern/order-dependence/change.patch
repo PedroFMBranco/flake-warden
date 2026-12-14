@@ -1,0 +1,22 @@
+diff --git a/demo/test/orders.test.ts b/demo/test/orders.test.ts
+index 57d3410..244786e 100644
+--- a/demo/test/orders.test.ts
++++ b/demo/test/orders.test.ts
+@@ -28,14 +28,15 @@ describe('orders', () => {
+   });
+ 
+   test('cancels a placed order', async () => {
+-    const [order] = await repo.listByCustomer('cust-7');
++    const order = newOrder('cust-cancel', new Cart().add('MUG'));
++    await repo.save(order);
+     await repo.cancel(order.id);
+     expect((await repo.findById(order.id))?.status).toBe('cancelled');
+   });
+ 
+   test('finds an order by id right after saving it', async () => {
+     const order = newOrder('cust-9', new Cart().add('MUG').add('CAP'));
+-    repo.save(order);
++    await repo.save(order);
+     expect(await repo.findById(order.id)).toEqual(order);
+   });
+ });

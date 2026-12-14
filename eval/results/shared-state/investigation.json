@@ -1,0 +1,71 @@
+{
+  "testId": "demo/test/stock.test.ts :: stock > does not raise a low-stock alert after a regular sale",
+  "file": "demo/test/stock.test.ts",
+  "patternReport": "demo/test/stock.test.ts :: stock > does not raise a low-stock alert after a regular sale failed 11 of 50 runs. Pattern found (tests-run-before, corrected p = 8.0e-4, 16 hypotheses tested): It fails more often when \"demo/test/stock.test.ts :: stock > lowers the stock level after a sale\" ran earlier in the file: 11/19 of those runs failed, against 0/31 of the others. Also (duration-near-timeout, corrected p = 8.0e-4): Failed runs took 1.5 ms to 2.9 ms, passed runs 0.1 ms to 1.3 ms; 11 of 11 failures took 1.5 ms or more, and 39 of 39 passes took less. Reproduce the failure under that condition first, then without it.",
+  "repro": {
+    "command": "npx vitest run demo/test/stock.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 19,
+    "samples": [
+      {
+        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
+        "stack": [
+          "❯ demo/test/stock.test.ts:20:34"
+        ]
+      },
+      {
+        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
+        "stack": [
+          "❯ demo/test/stock.test.ts:20:34"
+        ]
+      },
+      {
+        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
+        "stack": [
+          "❯ demo/test/stock.test.ts:20:34"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-test",
+  "where": "test",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 19 of 50)",
+      "changedFiles": [
+        "demo/test/stock.test.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.0537618,
+      "deniedTools": [
+        "Bash: for i in $(seq 1 25); do npx vitest run demo/test/stock.test.ts --sequence.shuffle 2>&1 | grep -E \"^\\s*Tests \" ; done | sort | uniq -c"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "test",
+        "cause": "Tests share module-level state in stock.ts, so when other MUG sales run first in shuffled order, MUG falls to 2 or below and is flagged low-stock before the 'no alert' test runs.",
+        "summary": "Added a beforeEach in demo/test/stock.test.ts that resets MUG and CAP stock levels with setStockLevel, which also clears their low-stock flags. Assertions are unchanged. One shuffled run passed; the failure was not reproduced beforehand and no 50-run loop was possible.",
+        "hypotheses": [
+          {
+            "text": "Shared module state in stock.ts leaks between tests, so MUG's cumulative sales across tests reach the low-stock threshold",
+            "files": [
+              "demo/src/stock.ts:15",
+              "demo/test/stock.test.ts:18"
+            ]
+          }
+        ],
+        "ruledOut": [
+          "Timing or timeout: the duration pattern looks like a side effect of the extra work in failing orderings, and the test has no async or time-dependent logic",
+          "Product bug in recordSale or lowStockAlerts: both behave correctly for the state they are given"
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/test/stock.test.ts b/demo/test/stock.test.ts\nindex a5cecf5..5007dd5 100644\n--- a/demo/test/stock.test.ts\n+++ b/demo/test/stock.test.ts\n@@ -1,4 +1,4 @@\n-import { describe, expect, test } from 'vitest';\n+import { beforeEach, describe, expect, test } from 'vitest';\n import {\n   InsufficientStockError,\n   lowStockAlerts,\n@@ -9,6 +9,12 @@ import {\n } from '../src/stock.ts';\n \n describe('stock', () => {\n+  // stock.ts keeps module-level state; restore known levels (this also clears low-stock flags)\n+  beforeEach(() => {\n+    setStockLevel('MUG', 6);\n+    setStockLevel('CAP', 8);\n+  });\n+\n   test('lowers the stock level after a sale', () => {\n     const before = stockLevel('MUG');\n     recordSale('MUG', 1);\n",
+  "costUsd": 0.0537618,
+  "durationMs": 32600
+}

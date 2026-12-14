@@ -1,0 +1,82 @@
+{
+  "testId": "demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two customers checking out together",
+  "file": "demo/test/inventory.test.ts",
+  "patternReport": "demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two customers checking out together failed 5 of 50 runs. No pattern found: none of 14 hypotheses (tests that ran before it in its file, its duration, the phase of its start time) separated failed from passed runs at corrected p < 0.01. The closest call (duration-near-timeout, corrected p = 0.256): Failed runs took 39.9 ms to 44.8 ms, passed runs 28.8 ms to 48.3 ms; 5 of 5 failures took 39.9 ms or more, and 32 of 45 passes took less. Work from the failure messages and stack traces.",
+  "repro": {
+    "command": "npx vitest run demo/test/inventory.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 8,
+    "samples": [
+      {
+        "message": "expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2",
+        "stack": [
+          "❯ demo/test/inventory.test.ts:41:61"
+        ]
+      },
+      {
+        "message": "expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2",
+        "stack": [
+          "❯ demo/test/inventory.test.ts:41:61"
+        ]
+      },
+      {
+        "message": "expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2",
+        "stack": [
+          "❯ demo/test/inventory.test.ts:41:61"
+        ]
+      }
+    ]
+  },
+  "outcome": "handoff",
+  "where": null,
+  "handoffReason": "Root cause is a check-then-act race in product code. A correct fix needs a design decision (in-process lock vs atomic compare-and-set/transaction in Db vs all-or-nothing reserve with rollback), so I stopped without changing anything. The test is correct and was not weakened.",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": false,
+      "reason": "the agent handed off",
+      "changedFiles": [],
+      "targetFailures": null,
+      "regressions": [],
+      "costUsd": 0.0422813,
+      "deniedTools": [],
+      "report": {
+        "outcome": "handoff",
+        "where": "product",
+        "cause": "inventory.reserve does a non-atomic read-check-write across awaited db calls (with 1-4ms random latency), so two concurrent reservations can both read MUG=1 and both succeed, overselling the last mug.",
+        "summary": "Root cause is a check-then-act race in product code. A correct fix needs a design decision (in-process lock vs atomic compare-and-set/transaction in Db vs all-or-nothing reserve with rollback), so I stopped without changing anything. The test is correct and was not weakened.",
+        "hypotheses": [
+          {
+            "text": "reserve() reads availability then writes the decremented value in separate awaited db calls; concurrent reserves interleave and both pass the stock check for MUG.",
+            "files": [
+              "demo/src/inventory.ts:27",
+              "demo/src/inventory.ts:29"
+            ]
+          },
+          {
+            "text": "Random db latency (1-4ms) in createDb determines whether the two reserves' MUG read/write overlap, making the race intermittent.",
+            "files": [
+              "demo/src/db.ts:15",
+              "demo/src/db.ts:20",
+              "demo/src/db.ts:24"
+            ]
+          },
+          {
+            "text": "reserve is also not atomic across lines: a failure on a later line leaves earlier lines already decremented (no rollback), so the fix should cover this together with the race.",
+            "files": [
+              "demo/src/inventory.ts:26"
+            ]
+          }
+        ],
+        "ruledOut": [
+          "Test-order dependence: each test builds its own createDb()/inventory, so there is no shared state between tests",
+          "Test bug: the assertion correctly expects exactly one of two reservations of the last mug to fulfil",
+          "Timeout/duration cause: the test has no timing-dependent assertion; duration only reflects the random db latency"
+        ]
+      }
+    }
+  ],
+  "patch": null,
+  "costUsd": 0.0422813,
+  "durationMs": 24852
+}

@@ -1,0 +1,14 @@
+diff --git a/demo/test/stock.test.ts b/demo/test/stock.test.ts
+index a5cecf5..84c0ebf 100644
+--- a/demo/test/stock.test.ts
++++ b/demo/test/stock.test.ts
+@@ -16,6 +16,9 @@ describe('stock', () => {
+   });
+ 
+   test('does not raise a low-stock alert after a regular sale', () => {
++    // Module state is shared between tests; start from a known healthy level
++    // (this also clears any low-stock flag left by earlier tests).
++    setStockLevel('MUG', 6);
+     recordSale('MUG', 2);
+     expect(lowStockAlerts()).not.toContain('MUG');
+   });

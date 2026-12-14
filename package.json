@@ -16,7 +16,8 @@
     "check:miner": "node scripts/check-miner.ts",
     "check:demo": "node scripts/check-demo-words.ts",
     "typecheck": "tsc --noEmit",
-    "fw": "node src/cli.ts"
+    "fw": "node src/cli.ts",
+    "eval": "node scripts/eval.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

@@ -1,0 +1,13 @@
+diff --git a/demo/test/orders.test.ts b/demo/test/orders.test.ts
+index 57d3410..58895d9 100644
+--- a/demo/test/orders.test.ts
++++ b/demo/test/orders.test.ts
+@@ -35,7 +35,7 @@ describe('orders', () => {
+ 
+   test('finds an order by id right after saving it', async () => {
+     const order = newOrder('cust-9', new Cart().add('MUG').add('CAP'));
+-    repo.save(order);
++    await repo.save(order);
+     expect(await repo.findById(order.id)).toEqual(order);
+   });
+ });

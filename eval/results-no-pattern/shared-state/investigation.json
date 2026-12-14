@@ -1,0 +1,65 @@
+{
+  "testId": "demo/test/stock.test.ts :: stock > does not raise a low-stock alert after a regular sale",
+  "file": "demo/test/stock.test.ts",
+  "patternReport": null,
+  "repro": {
+    "command": "npx vitest run demo/test/stock.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 19,
+    "samples": [
+      {
+        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
+        "stack": [
+          "❯ demo/test/stock.test.ts:20:34"
+        ]
+      },
+      {
+        "message": "expected [ 'CAP', 'MUG' ] to not include 'MUG'",
+        "stack": [
+          "❯ demo/test/stock.test.ts:20:34"
+        ]
+      },
+      {
+        "message": "expected [ 'MUG' ] to not include 'MUG'",
+        "stack": [
+          "❯ demo/test/stock.test.ts:20:34"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-test",
+  "where": "test",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 19 of 50)",
+      "changedFiles": [
+        "demo/test/stock.test.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.056320199999999994,
+      "deniedTools": [
+        "Bash: f=0; for i in $(seq 1 30); do npx vitest run demo/test/stock.test.ts --sequence.shuffle >/dev/null 2>&1 || f=$((f+1)); done; echo failures=$f",
+        "Bash: for i in $(seq 1 30); do npx vitest run demo/test/stock.test.ts --sequence.shuffle >/dev/null 2>&1 && echo ok || echo FAIL; done | sort | uniq -c"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "test",
+        "cause": "Tests share module-level state in demo/src/stock.ts (levels, sales, lowStock), so under shuffle earlier MUG sales leave MUG at or below the low-stock threshold before the regular-sale test runs.",
+        "summary": "In demo/test/stock.test.ts, the 'does not raise a low-stock alert after a regular sale' test now calls setStockLevel('MUG', 6) before recordSale('MUG', 2). That gives it an isolated starting state and clears any stale low-stock flag. The assertion is unchanged. 4 of 4 shuffled runs passed afterwards.",
+        "hypotheses": [],
+        "ruledOut": [
+          "Timing or async causes: the code is fully synchronous.",
+          "A product bug in recordSale or lowStockAlerts: the threshold logic is correct for the state it is given.",
+          "Weakening the test (skip, retry, looser assertion): none used."
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/test/stock.test.ts b/demo/test/stock.test.ts\nindex a5cecf5..84c0ebf 100644\n--- a/demo/test/stock.test.ts\n+++ b/demo/test/stock.test.ts\n@@ -16,6 +16,9 @@ describe('stock', () => {\n   });\n \n   test('does not raise a low-stock alert after a regular sale', () => {\n+    // Module state is shared between tests; start from a known healthy level\n+    // (this also clears any low-stock flag left by earlier tests).\n+    setStockLevel('MUG', 6);\n     recordSale('MUG', 2);\n     expect(lowStockAlerts()).not.toContain('MUG');\n   });\n",
+  "costUsd": 0.056320199999999994,
+  "durationMs": 33970
+}

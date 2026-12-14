@@ -1,0 +1,16 @@
+diff --git a/demo/test/shipping.test.ts b/demo/test/shipping.test.ts
+index cd706d3..b932878 100644
+--- a/demo/test/shipping.test.ts
++++ b/demo/test/shipping.test.ts
+@@ -28,7 +28,10 @@ describe('shipping', () => {
+ 
+   test('quotes a domestic parcel by weight', async () => {
+     const parcel = { weightGrams: 470, country: 'PT' };
+-    expect(await createShippingQuoter().quote(parcel)).toEqual({
++    // Inject a deterministic source: the default one sleeps 15-65 ms at random
++    // against a 50 ms timeout, so it sometimes (legitimately) falls back to flat.
++    const quoter = createShippingQuoter({ rateSource: async (p) => carrierPrice(p) });
++    expect(await quoter.quote(parcel)).toEqual({
+       cents: carrierPrice(parcel),
+       source: 'carrier',
+     });

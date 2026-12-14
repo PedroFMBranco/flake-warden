@@ -1,0 +1,72 @@
+{
+  "testId": "demo/test/shipping.test.ts :: shipping > quotes a domestic parcel by weight",
+  "file": "demo/test/shipping.test.ts",
+  "patternReport": "demo/test/shipping.test.ts :: shipping > quotes a domestic parcel by weight failed 14 of 50 runs. Pattern found (duration-near-timeout, corrected p = 7.0e-4, 14 hypotheses tested): Failed runs took 52.8 ms to 55.8 ms, passed runs 16.4 ms to 49.8 ms; 14 of 14 failures took 52.8 ms or more, and 36 of 36 passes took less. Reproduce the failure under that condition first, then without it.",
+  "repro": {
+    "command": "npx vitest run demo/test/shipping.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 8,
+    "samples": [
+      {
+        "message": "expected { cents: 795, source: 'flat' } to deeply equal { cents: 625, source: 'carrier' }",
+        "stack": [
+          "❯ demo/test/shipping.test.ts:31:56"
+        ]
+      },
+      {
+        "message": "expected { cents: 795, source: 'flat' } to deeply equal { cents: 625, source: 'carrier' }",
+        "stack": [
+          "❯ demo/test/shipping.test.ts:31:56"
+        ]
+      },
+      {
+        "message": "expected { cents: 795, source: 'flat' } to deeply equal { cents: 625, source: 'carrier' }",
+        "stack": [
+          "❯ demo/test/shipping.test.ts:31:56"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-test",
+  "where": "test",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 8 of 50)",
+      "changedFiles": [
+        "demo/test/shipping.test.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.051703,
+      "deniedTools": [
+        "Bash: for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run demo/test/shipping.test.ts --sequence.shuffle 2>&1 | grep -E \"Tests \"; done"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "test",
+        "cause": "The test used the default carrier source, which sleeps a random 15-65 ms, so it raced the quoter's 50 ms timeout and sometimes got the flat-rate fallback.",
+        "summary": "In demo/test/shipping.test.ts the weight-quote test now injects an instant rateSource that calls carrierPrice and asserts the literal 625. This removes the race with the 50 ms timeout. Product code is unchanged. I ran one shuffled run, which passed, but I did not repeat it many times.",
+        "hypotheses": [
+          {
+            "text": "Random simulated carrier latency (15-65 ms) races the 50 ms quote timeout in the default quoter",
+            "files": [
+              "demo/src/carrier.ts:18",
+              "demo/src/shipping.ts:32",
+              "demo/test/shipping.test.ts:29"
+            ]
+          }
+        ],
+        "ruledOut": [
+          "Test order or shared state: the quoter is created per test and holds no state",
+          "Product logic bug: the flat-rate fallback on timeout is intended behavior, and the 'falls back to the flat rate' test covers it"
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/test/shipping.test.ts b/demo/test/shipping.test.ts\nindex cd706d3..4e99816 100644\n--- a/demo/test/shipping.test.ts\n+++ b/demo/test/shipping.test.ts\n@@ -28,8 +28,10 @@ describe('shipping', () => {\n \n   test('quotes a domestic parcel by weight', async () => {\n     const parcel = { weightGrams: 470, country: 'PT' };\n-    expect(await createShippingQuoter().quote(parcel)).toEqual({\n-      cents: carrierPrice(parcel),\n+    // Answer instantly: the default source has a simulated 15-65 ms latency that races the 50 ms timeout.\n+    const quoter = createShippingQuoter({ rateSource: async (p) => carrierPrice(p) });\n+    expect(await quoter.quote(parcel)).toEqual({\n+      cents: 625,\n       source: 'carrier',\n     });\n   });\n",
+  "costUsd": 0.051703,
+  "durationMs": 26738
+}

@@ -1,49 +1,66 @@
 # flake-warden
 
-flake-warden finds flaky tests in GitHub Actions and helps fix them. It earns trust one step at a time:
+flake-warden finds flaky tests in GitHub Actions and helps fix them. It earns trust one step at a time, and each repository picks how far it goes:
 
-1. It observes and reports. No AI is involved.
-2. It quarantines a test only through a pull request that a human merges.
-3. An agent opens a draft fix pull request with evidence: re-runs before and after the fix.
-4. It never merges anything.
+1. **observe.** It finds flaky and broken tests, opens one issue per test and reports the hours lost to re-runs. No AI is involved.
+2. **quarantine.** It proposes quarantining a flaky test through a pull request that a human merges. A quarantined test still runs, but its failure no longer blocks.
+3. **investigate.** An agent looks for the cause and opens a draft fix, verified by 50 passing runs, or hands the test to a human with everything it learned.
 
-## Status
+It never merges anything, never deletes or skips a test, and never touches CI config.
 
-Milestones M0 and M1 are done.
+## Results
 
-- `demo/` is a small shop backend with 20 tests. Six of them fail some of the time because of real bugs, one bug per cause. `eval/manifest.json` is the answer key.
-- `npm run census` runs the suite many times with shuffled test order. It reports how often each test fails and checks the result against the answer key.
-- `npm run detect` reads CI history, from a census or from GitHub Actions, and sorts every test into flaky, broken, watching or stable. For flaky tests it reports the hours lost to re-runs.
+Three eval runs on the demo suite, model Sonnet, each fix verified on 50 runs and then confirmed on 200 more in a fresh copy:
 
-The GitHub Actions reader has only run against recorded responses so far. The full design, including the detection rules, is in [docs/design.md](docs/design.md).
+| Run | Miner found the expected signal | Agent outcome acceptable | Attempts | Cost | Time |
+|---|---|---|---|---|---|
+| [1](eval/results/README.md): census seeds 1-50 | 6 of 6 | 6 of 6: five test fixes, one handoff | 1 each | $0.30 | 3.0 min |
+| [2](eval/results-run2/README.md): fresh census, seeds 101-150 | 6 of 6 | 6 of 6: five test fixes, one handoff | 1 each | $0.29 | 2.8 min |
+| [3](eval/results-no-pattern/README.md): run 2's history, no pattern report given to the agent | 6 of 6 | 6 of 6: five test fixes, one product fix | 1 each | $0.29 | 2.8 min |
 
-## Run it
+What these numbers say and what they don't:
+
+- Every test fix matches the answer key's expected fix: an await, a reset in `beforeEach`, a test that builds its own order, a frozen `Date`, an injected carrier stub.
+- The race in product code was handed off twice, with the right diagnosis and three ways to fix it, and fixed once in product code with a lock. Both are acceptable; patching the test would not have been.
+- Run 3 shows the pattern report did not change the outcome or the cost here. The planted bugs are small enough to find by reading the code. Whether the miner saves an agent time on a real codebase is not measured yet.
+- Six textbook bugs in a 20-test suite are an easy eval. Treat this as proof that the loop works end to end, not as a fix rate for real projects.
+- The miner's own numbers over four censuses are in [docs/design.md](docs/design.md#pattern-miner): it misses the clock signal about one time in four.
+
+## Commands
 
 ```sh
 npm install
-npm test          # the tool's own tests
-npm run demo      # run the demo suite once, in file order
-npm run census    # run it 50 times with shuffled order
-npm run detect -- --history out/history.jsonl
+npm test                 # the tool's own tests
+npm run census -- --include-broken   # build a 50-run history from the demo suite
 ```
 
-To read a GitHub repository whose workflow uploads `flake-warden-<attempt>-<job>` artifacts, as `.github/workflows/ci.yml` does:
+Each command reads history from a census (`--history out/history.jsonl`) or from GitHub Actions (`--github owner/repo`, with `GITHUB_TOKEN`).
 
-```sh
-GITHUB_TOKEN=... npm run detect -- --github owner/repo --days 14
-```
+| Command | What it does | Level |
+|---|---|---|
+| `flake-warden detect` | Sorts every test into flaky, broken, watching or stable, with fail rates and hours lost | observe |
+| `flake-warden report` | Opens or updates one issue per flaky or broken test and writes a weekly summary | observe |
+| `flake-warden gate <junit.xml>` | Prints a note for a failing check; exits 1 only if a test outside the quarantine failed | observe |
+| `flake-warden quarantine` | Proposes quarantine additions and removals as a pull request | quarantine |
+| `flake-warden mine` | Compares failed and passed runs of each flaky test and reports what separates them | observe |
+| `flake-warden investigate --test "<id>"` | Lets an agent fix one test, verified by re-runs, or hand it off | investigate |
 
-Census runs the suite with seeds 1 to 50. It writes JUnit XML to `reports/` and one line per test per run to `out/history.jsonl`. It exits non-zero if a stable test ever fails, or if a planted test fails in every run or in none. Use `--runs` and `--seed` to change the run count and the first seed:
+Run `node src/cli.ts <command>` with no options to see its flags. `report` and `quarantine` are dry runs unless given a token (and `--live` for quarantine); a dry run writes every action as files under `out/github/`.
 
-```sh
-npm run census -- --runs 100 --seed 51
-```
+The level and the kill switch live in `.flaky/config.yml` in the target repository. The demo workflow in `.github/workflows/ci.yml` shows the setup: it uploads JUnit and run-order reports as `flake-warden-<attempt>-<job>` artifacts and runs `gate` after the tests.
 
-With fewer runs, a planted test can miss every failure and census will report it. 50 runs is the default for that reason.
+## The demo suite
 
-Each census run passes its seed to Vitest's shuffle and to `DEMO_SEED`, which drives the simulated delays in the demo. The same seed replays the same test order and the same delays.
+`demo/` is a small shop backend with 20 tests. Six fail some of the time because of real bugs, one bug per cause: a missing await, shared module state, test-order dependence, an unmocked clock, a stubbed network racing a timeout, and a race in product code. One more test fails every time; it is left out unless `DEMO_INCLUDE_PENDING=1` or `--include-broken` is set. `eval/manifest.json` is the answer key, and no name or comment in `demo/` gives a cause away (`npm run check:demo`).
 
-One test in `demo/test/refunds.test.ts` fails every time on purpose. It is left out of the default suite. Run it with `DEMO_INCLUDE_PENDING=1 npm run demo`, or add it to a census with `--include-broken`. Then `npm run check:detector` checks that the detector finds exactly the planted flaky tests and the broken one, and how often a 10-run window catches each.
+- `npm run census` runs the suite 50 times in shuffled order and writes `out/history.jsonl`, one line per test per run, with its position in the file and its start time.
+- `npm run check:detector` checks that the detector flags exactly the planted tests.
+- `npm run check:miner` checks the pattern miner against the expected signal for each planted test, and measures its false-signal rate on stable tests.
+- `npm run eval` runs the miner and the investigator on every planted test and writes [eval/results](eval/results/README.md). It calls Claude Code headless and costs money; each attempt is capped at $1.50.
+
+## Status
+
+Every milestone in [docs/design.md](docs/design.md) is built. Nothing has run against live GitHub yet: the GitHub reader and writer were tested against responses shaped like the REST docs, and the workflow file has never run.
 
 ## License
 

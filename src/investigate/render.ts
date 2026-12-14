@@ -26,7 +26,7 @@ export function renderHandoff(inv: Investigation): string {
   const lines = [
     `## Needs a human: \`${inv.testId}\``,
     '',
-    `flake-warden stopped: ${inv.handoffReason}.`,
+    `flake-warden stopped: ${inv.handoffReason.replace(/\.+$/, '')}.`,
     '',
     '### Reproduce',
     '',
@@ -53,8 +53,9 @@ export function renderHandoff(inv: Investigation): string {
   else lines.push('None given.');
   if (last?.ruledOut.length) lines.push('', '### Ruled out', '', ...last.ruledOut.map((r) => `- ${r}`));
   lines.push('', '### Failures', '');
-  if (inv.repro.samples.length === 0) lines.push('None captured.');
-  for (const f of inv.repro.samples) lines.push('```', f.message, ...f.stack, '```');
+  const distinct = [...new Map(inv.repro.samples.map((f) => [`${f.message}\n${f.stack.join('\n')}`, f])).values()];
+  if (distinct.length === 0) lines.push('None captured.');
+  for (const f of distinct) lines.push('```', f.message, ...f.stack, '```');
   if (inv.patch) lines.push('', '### Last attempted change (not verified)', '', '```diff', inv.patch.trim(), '```');
   lines.push('', `Spent ${minutes(inv.durationMs)} and $${inv.costUsd.toFixed(2)} over ${inv.attempts.length} attempt(s).`, '');
   return lines.join('\n');

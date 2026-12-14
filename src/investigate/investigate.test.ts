@@ -168,3 +168,18 @@ test('parseReport reads the last json block and rejects an unknown outcome', () 
   assert.equal(parseReport('no block'), null);
   assert.equal(parseReport('```json\n{"outcome":"fix"}\n```\nthen\n```json\n{"outcome":"handoff","summary":"stuck"}\n```')?.summary, 'stuck');
 });
+
+test('a handoff lists each distinct failure once and ends its reason with one full stop', async () => {
+  const agent = scriptedAgent([() => json({ outcome: 'handoff', where: null, cause: 'race', summary: 'needs a design choice.', hypotheses: [], ruledOut: [] })]);
+  const repro = fakeRepro(testFixed);
+  const base = repro.run;
+  repro.run = async (file, runs, cwd) => {
+    const r = await base(file, runs, cwd);
+    const same = { message: 'got 2', stack: ['❯ a:1'] };
+    return { ...r, samples: new Map([[TEST, [same, { ...same }, { message: 'got 3', stack: ['❯ a:1'] }]]]) };
+  };
+  const handoff = renderHandoff(await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent, repro }));
+  assert.match(handoff, /stopped: needs a design choice\.\n/);
+  assert.equal(handoff.match(/^got 2$/gm)?.length, 1);
+  assert.equal(handoff.match(/^got 3$/gm)?.length, 1);
+});

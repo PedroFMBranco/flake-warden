@@ -1,0 +1,63 @@
+{
+  "testId": "demo/test/inventory.test.ts :: inventory > sells the last mug to only one of two customers checking out together",
+  "file": "demo/test/inventory.test.ts",
+  "patternReport": null,
+  "repro": {
+    "command": "npx vitest run demo/test/inventory.test.ts --sequence.shuffle",
+    "runs": 50,
+    "failures": 6,
+    "samples": [
+      {
+        "message": "expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2",
+        "stack": [
+          "❯ demo/test/inventory.test.ts:41:61"
+        ]
+      },
+      {
+        "message": "expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2",
+        "stack": [
+          "❯ demo/test/inventory.test.ts:41:61"
+        ]
+      },
+      {
+        "message": "expected [ { status: 'fulfilled', …(1) }, …(1) ] to have a length of 1 but got 2",
+        "stack": [
+          "❯ demo/test/inventory.test.ts:41:61"
+        ]
+      }
+    ]
+  },
+  "outcome": "fix-product",
+  "where": "product",
+  "handoffReason": "",
+  "attempts": [
+    {
+      "index": 1,
+      "verified": true,
+      "reason": "passed 50 of 50 runs (before: failed 6 of 50)",
+      "changedFiles": [
+        "demo/src/inventory.ts"
+      ],
+      "targetFailures": 0,
+      "regressions": [],
+      "costUsd": 0.05066170000000001,
+      "deniedTools": [
+        "Bash: for i in $(seq 1 30); do npx vitest run demo/test/inventory.test.ts --sequence.shuffle 2>&1 | grep -E \"^\\s+Tests \" ; done | sort | uniq -c"
+      ],
+      "report": {
+        "outcome": "fix",
+        "where": "product",
+        "cause": "inventory.reserve did a non-atomic read-check-write across awaited DB round trips, so two concurrent reserves could both see the last mug in stock.",
+        "summary": "Serialized reserve and receive through a per-inventory promise queue in demo/src/inventory.ts. The test is unchanged. One shuffled run passes; I could not loop 50 runs.",
+        "hypotheses": [],
+        "ruledOut": [
+          "test-side problem: the test correctly asserts that exactly one concurrent reservation succeeds",
+          "db.ts: the latency is simulated and works as intended; it only widens the race window"
+        ]
+      }
+    }
+  ],
+  "patch": "diff --git a/demo/src/inventory.ts b/demo/src/inventory.ts\nindex cb88163..b225b39 100644\n--- a/demo/src/inventory.ts\n+++ b/demo/src/inventory.ts\n@@ -15,19 +15,32 @@ export function createInventory(db: Db) {\n     return (await db.get<number>(key(sku))) ?? 0;\n   }\n \n+  // Read-check-write spans several awaited DB round trips, so mutations must\n+  // not interleave. Serialize them through a queue.\n+  let queue: Promise<unknown> = Promise.resolve();\n+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {\n+    const run = queue.then(fn, fn);\n+    queue = run.catch(() => {});\n+    return run;\n+  }\n+\n   return {\n     available,\n \n-    async receive(sku: string, quantity: number): Promise<void> {\n-      await db.set(key(sku), (await available(sku)) + quantity);\n+    receive(sku: string, quantity: number): Promise<void> {\n+      return exclusive(async () => {\n+        await db.set(key(sku), (await available(sku)) + quantity);\n+      });\n     },\n \n-    async reserve(lines: CartLine[]): Promise<void> {\n-      for (const line of lines) {\n-        const onHand = await available(line.sku);\n-        if (onHand < line.quantity) throw new OutOfStockError(line.sku);\n-        await db.set(key(line.sku), onHand - line.quantity);\n-      }\n+    reserve(lines: CartLine[]): Promise<void> {\n+      return exclusive(async () => {\n+        for (const line of lines) {\n+          const onHand = await available(line.sku);\n+          if (onHand < line.quantity) throw new OutOfStockError(line.sku);\n+          await db.set(key(line.sku), onHand - line.quantity);\n+        }\n+      });\n     },\n   };\n }\n",
+  "costUsd": 0.05066170000000001,
+  "durationMs": 28023
+}
