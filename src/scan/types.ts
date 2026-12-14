@@ -69,12 +69,10 @@ export type TestSource = 'junit' | `log:${Runner}`;
 
 /** How an occurrence ties a test to a flip. */
 export type Evidence =
-  /** JUnit from both attempts: the test failed in attempt k and passed in a later attempt of the same run. */
+  /** JUnit from both attempts: the test failed in attempt k and passed in a later attempt of the same run. Low confidence when the two results cannot be tied to the same job. */
   | 'fail-then-pass'
   /** The test failed in the failed attempt and its job passed in a later attempt; the re-run's own result for the test is not known. */
-  | 'failed-then-job-passed'
-  /** The test failed in a test-results artifact of a flipped run, but which attempt uploaded the artifact is not known. */
-  | 'attempt-unknown';
+  | 'failed-then-job-passed';
 
 export interface FlipLink {
   runId: number;
@@ -111,11 +109,11 @@ export interface TestOccurrence {
   runUrl: string;
   /** "workflow / job", when the source ties the result to one job. */
   job: string | null;
-  failedAttempt: number | null;
+  failedAttempt: number;
   evidence: Evidence;
   confidence: Confidence;
   /** How the attempt was known: from the artifact's name, from its upload time, or from the job log itself. */
-  attemptFrom: 'artifact-name' | 'upload-time' | 'job-log' | 'unknown';
+  attemptFrom: 'artifact-name' | 'upload-time' | 'job-log';
   /** The artifact or job log the result came from. */
   link: string | null;
 }

@@ -85,15 +85,32 @@ test('junit: an attempt read from the upload time is labelled as such and ranked
   assert.deepEqual(summary(r), [['tests.test_api :: test_health', 'junit', 'medium', [['fail-then-pass', 'upload-time', 1, 'CI / test']]]]);
 });
 
-test('junit: when the attempt cannot be told, the result says so instead of claiming fail then pass', () => {
+test('junit: an artifact whose attempt cannot be told is not read as either attempt', () => {
   // Uploaded between the attempts, with no attempt in the name: neither attempt contains it.
   const r = analyse(input({
-    artifacts: { 7: [artifact(51, 'test-results', '10:15')] },
-    artifactFiles: { 51: junit('failed') },
+    artifacts: { 7: [artifact(51, 'test-results', '10:15'), artifact(52, 'junit-attempt-2', '10:29')] },
+    artifactFiles: { 51: junit('failed'), 52: junit('passed') },
   }));
-  assert.deepEqual(summary(r), [['tests.test_api :: test_health', 'junit', 'low', [['attempt-unknown', 'unknown', null, null]]]]);
-  assert.equal(r.notes.length, 1);
-  assert.match(r.notes[0], /^artifact attempt unknown: "test-results" on run 7/);
+  assert.deepEqual(r.tests, []);
+});
+
+test('junit: a failure in one job and a pass in another are not a fail then pass', () => {
+  const two = {
+    '7/1': [job(1, 'test (a)', 1, 'failure', '10:00', '10:10'), job(2, 'test (b)', 1, 'failure', '10:00', '10:10')],
+    '7/2': [job(3, 'test (a)', 2, 'failure', '10:20', '10:30'), job(4, 'test (b)', 2, 'success', '10:20', '10:30')],
+  };
+  const r = analyse(input({
+    jobs: two,
+    artifacts: { 7: [artifact(51, 'junit a attempt-1', '10:09'), artifact(52, 'junit b attempt-2', '10:29')] },
+    artifactFiles: { 51: junit('failed'), 52: junit('passed') },
+  }));
+  assert.deepEqual(r.tests, [], 'job a never passed, and job b has no failed result for the test');
+  const same = analyse(input({
+    jobs: two,
+    artifacts: { 7: [artifact(51, 'junit b attempt-1', '10:09'), artifact(52, 'junit b attempt-2', '10:29')] },
+    artifactFiles: { 51: junit('failed'), 52: junit('passed') },
+  }));
+  assert.deepEqual(summary(same), [['tests.test_api :: test_health', 'junit', 'high', [['fail-then-pass', 'artifact-name', 1, 'CI / test (b)']]]]);
 });
 
 test('junit: artifacts only from the passing attempt are noted, since the failed one may be gone', () => {

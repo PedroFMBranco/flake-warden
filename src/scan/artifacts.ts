@@ -80,12 +80,18 @@ export interface JUnitFinding {
   occurrence: TestOccurrence;
 }
 
-/** Tests from the JUnit files of one flipped run's downloaded artifacts. `files` holds each artifact's XML by path. */
+/**
+ * Tests from the JUnit files of one flipped run's downloaded artifacts. `files` holds each artifact's XML by path.
+ * Only artifacts whose attempt is known count; the collector does not download the others and says so.
+ */
 export function junitFindings(analysis: RunAnalysis, artifacts: ApiArtifact[], files: Record<string, Record<string, string>>): { findings: JUnitFinding[]; notes: string[] } {
   const run = analysis.run;
   const notes: string[] = [];
   const byTest = new Map<string, Result[]>();
-  const attributions = artifacts.filter((a) => files[String(a.id)]).map((a) => attribute(a, analysis));
+  const attributions = artifacts
+    .filter((a) => files[String(a.id)])
+    .map((a) => attribute(a, analysis))
+    .filter((a) => a.attempt !== null);
   for (const attribution of attributions) {
     for (const c of Object.values(files[String(attribution.artifact.id)]).flatMap(parseJUnit)) {
       if (c.outcome === 'skipped' || c.file === VITEST_UNHANDLED || !c.name) continue;
@@ -102,7 +108,7 @@ export function junitFindings(analysis: RunAnalysis, artifacts: ApiArtifact[], f
     runId: run.id,
     runUrl: run.html_url,
     job: r.attribution.job ? jobKey(analysis.workflow, r.attribution.job) : null,
-    failedAttempt: r.attribution.attempt,
+    failedAttempt: r.attribution.attempt!,
     evidence,
     confidence,
     attemptFrom,
@@ -110,34 +116,30 @@ export function junitFindings(analysis: RunAnalysis, artifacts: ApiArtifact[], f
   });
 
   for (const [test, results] of byTest) {
-    const known = results.filter((r) => r.attribution.attempt !== null);
-    const failure = known.find((f) => f.failed && known.some((p) => !p.failed && p.attribution.attempt! > f.attribution.attempt!));
-    if (failure) {
-      const pass = known.find((p) => !p.failed && p.attribution.attempt! > failure.attribution.attempt!)!;
+    const pairs = results.flatMap((f) => (f.failed ? results.filter((p) => !p.failed && p.attribution.attempt! > f.attribution.attempt!).map((p) => [f, p] as const) : []));
+    // A pass in a different job is a different environment, not a re-run of the failure.
+    const sameJob = pairs.find(([f, p]) => f.attribution.job !== null && f.attribution.job === p.attribution.job);
+    const jobUnknown = pairs.find(([f, p]) => f.attribution.job === null || p.attribution.job === null);
+    const pair = sameJob ?? jobUnknown;
+    if (pair) {
+      const [failure, pass] = pair;
       const byName = failure.attribution.attemptFrom === 'artifact-name' && pass.attribution.attemptFrom === 'artifact-name';
-      findings.push({ test, occurrence: occurrence(failure, 'fail-then-pass', byName ? 'high' : 'medium', byName ? 'artifact-name' : 'upload-time') });
+      const confidence = !sameJob ? 'low' : byName ? 'high' : 'medium';
+      findings.push({ test, occurrence: occurrence(failure, 'fail-then-pass', confidence, byName ? 'artifact-name' : 'upload-time') });
       continue;
     }
     // Failed in a known attempt of a job that passed later, but no later result for the test itself.
-    const tied = known.find((f) => {
+    const tied = results.find((f) => {
       const flip = f.failed && f.attribution.job ? flipJobs.get(f.attribution.job) : undefined;
       return flip && flip.passed.attempt > f.attribution.attempt!;
     });
     if (tied) {
-      findings.push({ test, occurrence: occurrence(tied, 'failed-then-job-passed', tied.attribution.attemptFrom === 'artifact-name' ? 'medium' : 'low', tied.attribution.attemptFrom) });
-      continue;
+      findings.push({ test, occurrence: occurrence(tied, 'failed-then-job-passed', tied.attribution.attemptFrom === 'artifact-name' ? 'medium' : 'low', tied.attribution.attemptFrom as 'artifact-name' | 'upload-time') });
     }
-    const unattributed = results.find((r) => r.failed && r.attribution.attempt === null);
-    if (unattributed) findings.push({ test, occurrence: occurrence(unattributed, 'attempt-unknown', 'low', 'unknown') });
   }
 
-  for (const u of attributions.filter((a) => a.attempt === null)) {
-    notes.push(
-      `artifact attempt unknown: "${u.artifact.name}" on run ${run.id} (uploaded ${u.artifact.created_at ?? 'at an unknown time'}) carries no attempt in its name and its upload time does not fall in one attempt; its failed tests are listed as attempt-unknown`,
-    );
-  }
   const failedAttempts = new Set(analysis.flips.map((f) => f.failed.attempt));
-  if (attributions.length > 0 && !attributions.some((a) => a.attempt === null || failedAttempts.has(a.attempt))) {
+  if (attributions.length > 0 && !attributions.some((a) => failedAttempts.has(a.attempt!))) {
     notes.push(`run ${run.id}: no test-results artifact could be tied to the failed attempt, only to later ones; a failed attempt's artifact may be gone after the re-run`);
   }
   return { findings, notes };

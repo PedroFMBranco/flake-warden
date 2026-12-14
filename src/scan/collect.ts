@@ -4,7 +4,7 @@
 import { unzip } from '../sources/github.ts';
 import { attribute, isTestResults, junitFindings, showsFlip } from './artifacts.ts';
 import { RateLimitStop, type ScanClient } from './client.ts';
-import { analyseRuns } from './jobs.ts';
+import { analyseRuns, jobKey } from './jobs.ts';
 import type { RepoRef } from './repo.ts';
 import type { ApiArtifact, ApiJob, ApiRun, ScanInput } from './types.ts';
 
@@ -182,10 +182,10 @@ export async function collect(client: ScanClient, options: CollectOptions): Prom
     let skippedForCap = 0;
     let cut = 0;
     for (const a of flipped) {
-      const artifacts = input.artifacts[String(a.run.id)] ?? [];
-      const junitCovers = junitFindings(a, artifacts, input.artifactFiles).findings.some((f) => f.occurrence.failedAttempt !== null);
-      if (junitCovers) continue;
+      const junit = junitFindings(a, input.artifacts[String(a.run.id)] ?? [], input.artifactFiles).findings;
       for (const flip of a.flips) {
+        // JUnit tied to this job already names its failing test; a finding of unknown job does not cover it.
+        if (junit.some((f) => f.occurrence.job === jobKey(a.workflow, flip.job))) continue;
         if (read >= options.maxLogs) {
           skippedForCap++;
           continue;

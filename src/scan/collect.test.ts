@@ -287,3 +287,37 @@ test('an attempt that lists no jobs gets one more request, for its conclusion', 
   assert.deepEqual(input.attemptConclusions, { '1/1': 'action_required' });
   assert.equal(analyse(input).totals.approvalWaits, 1);
 });
+
+test('a flipped job gets its log read unless JUnit tied to that same job names its failure', async () => {
+  const named = (name: string, n: number, conclusion: string, start: string, end: string): ApiJob => ({ ...job(n * 100 + (name === 'unit (a)' ? 1 : 2), n, conclusion, start, end), name });
+  const xml = (failure: string) => `<testsuite><testcase classname="c" name="t">${failure}</testcase></testsuite>`;
+  const routes: Record<string, Route> = {
+    [LIST(TODAY)]: json({ total_count: 1, workflow_runs: [run(1, 2)] }),
+    [JOBS(1, 1)]: json({ total_count: 2, jobs: [named('unit (a)', 1, 'failure', '10:00', '10:10'), named('unit (b)', 1, 'failure', '10:00', '10:10')] }),
+    [JOBS(1, 2)]: json({ total_count: 2, jobs: [named('unit (a)', 2, 'success', '10:20', '10:30'), named('unit (b)', 2, 'success', '10:20', '10:30')] }),
+    [`${BASE}/repos/o/r/actions/runs/1/artifacts?per_page=100`]: json({
+      total_count: 2,
+      artifacts: [
+        { id: 701, name: 'test-results a', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:09:00Z' },
+        { id: 702, name: 'test-results a', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:29:00Z' },
+        // Uploaded between the attempts: its attempt cannot be told, so it is not downloaded.
+        { id: 703, name: 'test-results b', size_in_bytes: 900, expired: false, created_at: '2026-01-10T10:15:00Z' },
+      ],
+    }),
+    [`${BASE}/repos/o/r/actions/artifacts/701/zip`]: redirect('https://blob.test/701'),
+    [`${BASE}/repos/o/r/actions/artifacts/702/zip`]: redirect('https://blob.test/702'),
+    'https://blob.test/701': () => new Response(new Uint8Array(zip({ 'junit.xml': xml('<failure/>') }))),
+    'https://blob.test/702': () => new Response(new Uint8Array(zip({ 'junit.xml': xml('') }))),
+    [`${BASE}/repos/o/r/actions/jobs/102/logs`]: redirect('https://blob.test/log-102'),
+    'https://blob.test/log-102': () => new Response('2026-01-10T10:09:00.0000000Z --- FAIL: TestB (1.00s)\n'),
+  };
+  const fake = fakeFetch(routes);
+  const input = await collect(scanClient({ repo: parseRepo('o/r'), base: BASE, token: TOKEN, cacheDir: null, fetch: fake.fn }), options());
+  assert.deepEqual(fake.requests.filter((r) => r.url.endsWith('/logs')).map((r) => r.url), [`${BASE}/repos/o/r/actions/jobs/102/logs`], 'only unit (b) needs its log');
+  assert.ok(!fake.requests.some((r) => r.url.includes('/artifacts/703/')));
+  assert.ok(input.notes.some((n) => n.startsWith('artifact attempt unknown: 1 test-results artifact(s) of flipped runs')));
+  assert.deepEqual(analyse(input).tests.map((t) => [t.test, t.source, t.jobs]), [
+    ['c :: t', 'junit', ['CI / unit (a)']],
+    ['TestB', 'log:go', ['CI / unit (b)']],
+  ]);
+});
