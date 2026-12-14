@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import { UsageError } from '../cli-error.ts';
+import { duration } from '../format.ts';
 import { DEFAULTS } from '../scan/collect.ts';
 import { parseRepo } from '../scan/repo.ts';
 import { runScan } from '../scan/scan.ts';
@@ -31,11 +32,6 @@ options:
 
 const TOP_JOBS = 10;
 const TOP_TESTS = 15;
-
-// Most re-runs cost minutes, which "0.0 h" would hide.
-function duration(ms: number): string {
-  return ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`;
-}
 
 function count(value: string, flag: string): number {
   const n = Number(value);
