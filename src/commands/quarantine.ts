@@ -14,11 +14,12 @@ export const summary = 'propose quarantine additions and removals as a pull requ
 
 export const usage = `usage:
   flake-warden quarantine --history out/history.jsonl [--dry-run]
-  GITHUB_TOKEN=... flake-warden quarantine --github owner/repo
+  GITHUB_TOKEN=... flake-warden quarantine --github owner/repo --live
 
-Needs level quarantine or higher in .flaky/config.yml. Never writes to the default branch.
+Needs level quarantine or higher in .flaky/config.yml. A dry run unless --live is given. Never writes to the default branch.
 
 options:
+  --live                       open a real pull request (needs GITHUB_TOKEN)
   --min-quarantine-failures N  failures before a flaky test may be quarantined (default ${PROPOSE_DEFAULTS.minFailures})
   --max-share X                most of all tests the quarantine may hold (default ${PROPOSE_DEFAULTS.maxShare})
   --max-per-proposal N         most additions in one pull request (default ${PROPOSE_DEFAULTS.maxPerProposal})
@@ -37,6 +38,7 @@ export async function run(args: string[]): Promise<void> {
     options: {
       ...historyOptions,
       ...writerOptions,
+      live: { type: 'boolean', default: false },
       'min-quarantine-failures': { type: 'string', default: String(PROPOSE_DEFAULTS.minFailures) },
       'max-share': { type: 'string', default: String(PROPOSE_DEFAULTS.maxShare) },
       'max-per-proposal': { type: 'string', default: String(PROPOSE_DEFAULTS.maxPerProposal) },
@@ -51,7 +53,7 @@ export async function run(args: string[]): Promise<void> {
 
   const current = readQuarantine(values['repo-dir']);
   const { runs, detection } = await loadDetection(values);
-  const writer = chooseWriter({ ...values, repo: values.repo ?? values.github });
+  const writer = chooseWriter({ ...values, repo: values.repo ?? values.github }, values.live ? undefined : 'no --live');
   const openIssues = await openIssuesByKey(writer);
   const issues = new Map(
     detection.flaky.flatMap((f) => {

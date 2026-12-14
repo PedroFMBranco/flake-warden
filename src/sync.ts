@@ -31,7 +31,11 @@ export async function syncIssues(drafts: readonly IssueDraft[], writer: GitHubWr
   for (const draft of drafts) {
     const existing = open.get(draft.key);
     if (!existing) {
-      result.created.push(await writer.createIssue({ title: draft.title, body: draft.body, labels: draft.labels }));
+      const created = await writer.createIssue({ title: draft.title, body: draft.body, labels: draft.labels });
+      // GitHub drops labels silently without push access. The next run could not find this issue and would open it again.
+      const dropped = draft.labels.filter((l) => !created.labels.includes(l));
+      if (dropped.length > 0) throw new Error(`issue #${created.number} was created without label(s) ${dropped.join(', ')}; give the token push access before the next report`);
+      result.created.push(created);
     } else if (normalise(existing.body) !== normalise(draft.body)) {
       await writer.updateIssueBody(existing.number, draft.body);
       result.updated.push({ ...existing, body: draft.body });

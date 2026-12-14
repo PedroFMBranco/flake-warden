@@ -1,11 +1,11 @@
 import { join } from 'node:path';
 import { dryRunWriter, githubWriter, type GitHubWriter } from '../sinks/github.ts';
 
-/** The dry run is the default: a real write needs GITHUB_TOKEN, a repository, and no --dry-run. */
-export function chooseWriter(values: { 'dry-run': boolean; repo?: string; out: string }): GitHubWriter {
+/** A real write needs GITHUB_TOKEN, a repository, and no --dry-run. `dryRunReason` forces a dry run and says why. */
+export function chooseWriter(values: { 'dry-run': boolean; repo?: string; out: string }, dryRunReason?: string): GitHubWriter {
   const token = process.env.GITHUB_TOKEN;
-  if (values['dry-run'] || !token) {
-    if (!values['dry-run']) console.log('no GITHUB_TOKEN, so this is a dry run');
+  if (values['dry-run'] || !token || dryRunReason) {
+    if (!values['dry-run']) console.log(`${!token ? 'no GITHUB_TOKEN' : dryRunReason}, so this is a dry run`);
     return dryRunWriter(join(values.out, 'github'));
   }
   if (!values.repo) throw new Error('set --repo owner/repo to write to GitHub, or pass --dry-run');

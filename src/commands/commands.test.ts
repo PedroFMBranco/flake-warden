@@ -81,6 +81,17 @@ test('quarantine refuses below level quarantine, and does nothing when switched 
   assert.equal(existsSync(off.out), false);
 });
 
+test('quarantine stays a dry run without --live, even with a token', () => {
+  const w = workspace('q-token', 'level: quarantine\n');
+  const r = spawnSync(process.execPath, [cli, 'quarantine', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--repo', 'o/r'], {
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_TOKEN: 'not-a-real-token' },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /no --live, so this is a dry run/);
+  assert.ok(existsSync(join(w.out, 'github', 'pr-1.md')));
+});
+
 test('quarantine proposes the flaky test, never the broken one, as a pull request', () => {
   const w = workspace('q-on', 'level: quarantine\n');
   const r = fw(['quarantine', '--history', w.historyFile, '--repo-dir', w.dir, '--out', w.out, '--dry-run']);
@@ -110,6 +121,10 @@ test('gate exits 1 for a failure outside the quarantine and 0 once that test is 
   const passed = fw(['gate', join(q.dir, 'junit.xml'), '--repo-dir', q.dir]);
   assert.equal(passed.status, 0, passed.stderr);
   assert.match(passed.stdout, /quarantined: reported, does not block/);
+
+  const observe = workspace('gate-observe', undefined, quarantined);
+  writeFileSync(join(observe.dir, 'junit.xml'), junit);
+  assert.equal(fw(['gate', join(observe.dir, 'junit.xml'), '--repo-dir', observe.dir]).status, 0, 'a merged quarantine applies without a config file');
 
   const off = workspace('gate-off', 'level: quarantine\nenabled: false\n', quarantined);
   writeFileSync(join(off.dir, 'junit.xml'), junit);

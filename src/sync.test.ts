@@ -46,3 +46,11 @@ test('a test that is no longer flaky keeps its issue open', async () => {
   await syncIssues(issueDrafts(context(detection({ stable: ['a'] }))), writer);
   assert.deepEqual(writer.writes, ['create #1']);
 });
+
+test('a sync stops when GitHub dropped the label, instead of opening duplicates on every run', async () => {
+  const writer = fakeWriter();
+  const create = writer.createIssue;
+  writer.createIssue = async (issue) => create({ ...issue, labels: [] });
+  await assert.rejects(syncIssues(issueDrafts(context()), writer), /created without label\(s\) flaky-test; give the token push access/);
+  assert.equal(writer.issues.length, 1, 'stops after the first issue');
+});

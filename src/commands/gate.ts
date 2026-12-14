@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { UsageError } from '../cli-error.ts';
-import { allows, CONFIG_PATH, readConfig } from '../config.ts';
+import { CONFIG_PATH, readConfig } from '../config.ts';
 import type { Detection } from '../detect.ts';
 import { parseJUnit } from '../junit.ts';
 import { testIdOf } from '../observation.ts';
@@ -41,17 +41,16 @@ export async function run(args: string[]): Promise<void> {
       .map((c) => testIdOf(c.file, c.name)),
   );
 
-  // Stepping down a level or switching the tool off must give back plain CI: every failure blocks again.
+  // A human merged quarantine.yml, so it applies at every level. Switching the tool off gives back plain CI.
   const config = readConfig(values['repo-dir']);
-  const honoured = config.enabled && allows(config, 'quarantine');
+  const honoured = config.enabled;
   const listed = readQuarantine(values['repo-dir']);
   const quarantine = honoured ? listed : [];
   const detection = values.detection ? (JSON.parse(readFileSync(values.detection, 'utf8')) as Detection) : EMPTY;
 
   let note = checkNote(failed, detection, quarantine);
   if (!honoured && listed.length > 0) {
-    const why = config.enabled ? `level is ${config.level}` : 'flake-warden is switched off';
-    note += `\nThe quarantine is not applied because ${why} in ${CONFIG_PATH}, so every failure blocks.\n`;
+    note += `\nThe quarantine is not applied because flake-warden is switched off in ${CONFIG_PATH}, so every failure blocks.\n`;
   }
   console.log(note);
   if (values['note-file']) appendFileSync(values['note-file'], note);
