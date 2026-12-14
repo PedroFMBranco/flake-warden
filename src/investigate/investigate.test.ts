@@ -238,6 +238,29 @@ test('a fix that introduces unhandled errors is rejected', async () => {
   assert.match(inv.attempts[0].reason, /introduced unhandled errors, in 3 of 50 runs/);
 });
 
+test('unhandled errors are judged by rate: more often than the baseline is rejected, as often is not', async () => {
+  const worse = sequenceRepro([{ failures: new Map([[TEST, 12]]), unhandled: 5 }, { unhandled: 20 }]);
+  const rejected = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro: worse });
+  assert.equal(rejected.outcome, 'handoff');
+  assert.match(rejected.attempts[0].reason, /introduced unhandled errors, in 20 of 50 runs \(before: 5 of 50\)/);
+
+  const same = sequenceRepro([{ failures: new Map([[TEST, 12]]), unhandled: 5 }, { unhandled: 5 }]);
+  const accepted = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro: same });
+  assert.equal(accepted.outcome, 'fix-test');
+});
+
+test('another test whose fail rate rose by more than 10 points rejects the fix; a smaller rise does not', async () => {
+  const rose = sequenceRepro([{ failures: new Map([[TEST, 12], [OTHER, 2]]) }, { failures: new Map([[OTHER, 8]]) }]);
+  const rejected = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro: rose });
+  assert.equal(rejected.outcome, 'handoff');
+  assert.match(rejected.attempts[0].reason, /fail more often than before: test\/a\.test\.ts :: lists orders \(2 of 50 before, 8 of 50 after\)/);
+  assert.deepEqual(rejected.attempts[0].regressions, [OTHER]);
+
+  const drifted = sequenceRepro([{ failures: new Map([[TEST, 12], [OTHER, 2]]) }, { failures: new Map([[OTHER, 6]]) }]);
+  const accepted = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro: drifted });
+  assert.equal(accepted.outcome, 'fix-test');
+});
+
 test('a fix whose verification runs crashed or timed out is rejected', async () => {
   const repro = sequenceRepro([{ failures: new Map([[TEST, 12]]) }, { runs: 49, crashed: 1 }]);
   const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 1, agent: scriptedAgent([awaitFix]), repro });

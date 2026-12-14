@@ -152,27 +152,58 @@ async function run(options: InvestigateOptions, ws: Workspace, file: string, sta
     }
 
     const after = await options.repro.run(file, verifyRuns, ws.dir);
-    attempt.targetFailures = after.failures.get(testId) ?? 0;
-    attempt.regressions = [...after.failures.keys()].filter((id) => id !== testId && (baseline.failures.get(id) ?? 0) === 0);
-    const ranIn = (id: string) => after.ran.get(id) ?? 0;
-    const stopped = required.filter((id) => id !== testId && ranIn(id) < after.runs);
-
-    if (after.crashed > 0) attempt.reason = `${after.crashed} of ${verifyRuns} runs crashed or hit the time cap`;
-    else if (ranIn(testId) < after.runs || after.runs === 0) attempt.reason = `the test ran in only ${ranIn(testId)} of ${after.runs} runs after the change`;
-    else if (stopped.length) attempt.reason = `tests that ran in every run before no longer do: ${stopped.map((id) => `${id} (${ranIn(id)} of ${after.runs})`).join(', ')}`;
-    else if (attempt.targetFailures > 0) attempt.reason = `the test still failed ${attempt.targetFailures} of ${after.runs} runs (before: ${baseFailures} of ${baseline.runs})`;
-    else if (attempt.regressions.length) attempt.reason = `tests that never failed before now fail: ${attempt.regressions.join(', ')}`;
-    else if (after.unhandled > 0 && baseline.unhandled === 0) attempt.reason = `the change introduced unhandled errors, in ${after.unhandled} of ${after.runs} runs`;
-    else {
+    const verdict = judge(testId, baseline, after, verifyRuns, required);
+    attempt.targetFailures = verdict.targetFailures;
+    attempt.regressions = verdict.regressions;
+    if (verdict.reason === null) {
       attempt.verified = true;
       attempt.reason = `passed ${after.runs} of ${after.runs} runs (before: failed ${baseFailures} of ${baseline.runs})`;
       const where = whereOf(changedFiles);
       return result(where === 'test' ? 'fix-test' : 'fix-product', where, '', patch);
     }
+    attempt.reason = verdict.reason;
     prompt = feedback(attempt.reason);
   }
   const last = attempts.at(-1);
   return result('handoff', null, `no verified fix after ${options.maxAttempts} attempts; last: ${last?.reason ?? 'none'}`, lastPatch(ws));
+}
+
+interface Verdict {
+  /** Why the runs do not count as a fix; null when they do. */
+  reason: string | null;
+  targetFailures: number;
+  regressions: string[];
+}
+
+/** A fail rate that rose by more than this, in another test, counts as a regression. */
+const REGRESSION_RISE = 0.1;
+
+function judge(testId: string, baseline: ReproResult, after: ReproResult, asked: number, required: string[]): Verdict {
+  const targetFailures = after.failures.get(testId) ?? 0;
+  const ranIn = (id: string) => after.ran.get(id) ?? 0;
+  const before = (id: string) => baseline.failures.get(id) ?? 0;
+  const others = [...after.failures].filter(([id]) => id !== testId);
+  const newlyFailing = others.filter(([id]) => before(id) === 0).map(([id]) => id);
+  // Rates compared by cross-multiplying, so no rounding decides a borderline case.
+  const worse = others
+    .filter(([id, n]) => before(id) > 0 && (n * baseline.runs - before(id) * after.runs) > REGRESSION_RISE * after.runs * baseline.runs)
+    .map(([id]) => id);
+  const verdict = (reason: string | null): Verdict => ({ reason, targetFailures, regressions: [...newlyFailing, ...worse] });
+  const stopped = required.filter((id) => id !== testId && ranIn(id) < after.runs);
+
+  if (after.crashed > 0) return verdict(`${after.crashed} of ${asked} runs crashed or hit the time cap`);
+  if (ranIn(testId) < after.runs || after.runs === 0) return verdict(`the test ran in only ${ranIn(testId)} of ${after.runs} runs after the change`);
+  if (stopped.length) return verdict(`tests that ran in every run before no longer do: ${stopped.map((id) => `${id} (${ranIn(id)} of ${after.runs})`).join(', ')}`);
+  if (targetFailures > 0) return verdict(`the test still failed ${targetFailures} of ${after.runs} runs (before: ${before(testId)} of ${baseline.runs})`);
+  if (newlyFailing.length) return verdict(`tests that never failed before now fail: ${newlyFailing.join(', ')}`);
+  if (worse.length) {
+    const rates = worse.map((id) => `${id} (${before(id)} of ${baseline.runs} before, ${after.failures.get(id)} of ${after.runs} after)`);
+    return verdict(`tests fail more often than before: ${rates.join(', ')}`);
+  }
+  if (after.unhandled * baseline.runs > baseline.unhandled * after.runs) {
+    return verdict(`the change introduced unhandled errors, in ${after.unhandled} of ${after.runs} runs (before: ${baseline.unhandled} of ${baseline.runs})`);
+  }
+  return verdict(null);
 }
 
 function lastPatch(ws: Workspace): string | null {
