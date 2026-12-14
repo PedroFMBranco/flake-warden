@@ -2,7 +2,7 @@
 // against a git snapshot kept in a separate directory, so nothing inside the workspace leads to it.
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 
@@ -11,12 +11,24 @@ const ALWAYS_SKIP = new Set(['.git', '.claude', 'node_modules', 'out', 'reports'
 // Vite writes its bundled config and its caches under node_modules on every run.
 const VITE_CACHES = ['.vite', '.vite-temp'];
 
+// Root-anchored pathspecs: a node_modules, out or reports folder further down is still part of the snapshot.
+const SNAPSHOT_EXCLUDES = [':(top,exclude)node_modules', ':(top,exclude)out', ':(top,exclude)reports'];
+
 const SECRET_NAME = /TOKEN|SECRET|KEY|PASSWORD|CREDENTIAL|^AWS_|^GH_|^GITHUB_/i;
+
+export interface WorkspaceDiff {
+  files: string[];
+  patch: string;
+}
 
 export interface Workspace {
   dir: string;
-  changedFiles(): string[];
-  patch(): string;
+  /** The separate git directory that holds the baseline snapshot. */
+  gitDir: string;
+  /** What changed since the snapshot. Throws when the snapshot can no longer be read. */
+  diff(): WorkspaceDiff;
+  /** Applies a patch made by diff() to the files in the workspace. Throws when it does not apply. */
+  apply(patch: string): void;
   dispose(): void;
 }
 
@@ -41,27 +53,57 @@ export function createWorkspace(repoDir: string, hide: string[] = []): Workspace
   if (existsSync(join(repoDir, 'node_modules'))) cloneReadOnly(realpathSync(join(repoDir, 'node_modules')), nodeModules);
 
   // weakening() reads the a/ and b/ prefixes of the diff, so the user's git config may not change them.
-  const settings = ['user.name=flake-warden', 'user.email=flake-warden@localhost', 'diff.noprefix=false', 'diff.mnemonicPrefix=false', 'color.ui=false'];
-  const git = (...args: string[]) =>
+  const settings = [
+    'user.name=flake-warden',
+    'user.email=flake-warden@localhost',
+    'diff.noprefix=false',
+    'diff.mnemonicPrefix=false',
+    'color.ui=false',
+    'core.quotePath=false',
+    'core.excludesFile=/dev/null',
+  ];
+  const git = (env: NodeJS.ProcessEnv, args: string[], input?: string) =>
     execFileSync('git', ['--git-dir', gitDir, '--work-tree', dir, ...settings.flatMap((s) => ['-c', s]), ...args], {
       cwd: dir,
       encoding: 'utf8',
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(input !== undefined ? { input } : {}),
     });
-  git('init', '-q');
-  mkdirSync(join(gitDir, 'info'), { recursive: true });
-  writeFileSync(join(gitDir, 'info', 'exclude'), 'node_modules\nout/\nreports/\n');
-  git('add', '-A');
-  git('commit', '-q', '-m', 'baseline');
+  // Each snapshot starts from an empty index of its own and stages every file in the workspace, ignored or not, so
+  // neither the index, a commit in the git dir, nor a .gitignore written by the agent can hide an edit.
+  const withFreshIndex = <T>(use: (env: NodeJS.ProcessEnv) => T): T => {
+    const indexDir = mkdtempSync(join(tmpdir(), 'flake-warden-index-'));
+    try {
+      const env = { ...process.env, GIT_INDEX_FILE: join(indexDir, 'index') };
+      git(env, ['add', '-A', '--force', '--', '.', ...SNAPSHOT_EXCLUDES]);
+      return use(env);
+    } finally {
+      rmSync(indexDir, { recursive: true, force: true });
+    }
+  };
+  git(process.env, ['init', '-q']);
+  const baseline = withFreshIndex((env) => git(env, ['write-tree']).trim());
 
   return {
     dir,
-    changedFiles: () => {
-      git('add', '-A');
-      return git('diff', '--cached', '--no-ext-diff', '--name-only').split('\n').filter(Boolean);
+    gitDir,
+    diff: () => {
+      try {
+        return withFreshIndex((env) => {
+          const diff = (...args: string[]) => git(env, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames', ...args, baseline]);
+          return { files: diff('--name-only', '-z').split('\0').filter(Boolean), patch: diff() };
+        });
+      } catch (error) {
+        throw new Error(`could not diff the workspace against its baseline snapshot: ${stderrOf(error)}`);
+      }
     },
-    patch: () => {
-      git('add', '-A');
-      return git('diff', '--cached', '--no-ext-diff');
+    apply: (patch) => {
+      try {
+        git(process.env, ['apply', '--whitespace=nowarn'], patch);
+      } catch (error) {
+        throw new Error(stderrOf(error));
+      }
     },
     dispose: () => {
       if (existsSync(nodeModules)) execFileSync('chmod', ['-R', 'u+w', nodeModules]);
@@ -69,6 +111,10 @@ export function createWorkspace(repoDir: string, hide: string[] = []): Workspace
       rmSync(gitDir, { recursive: true, force: true });
     },
   };
+}
+
+function stderrOf(error: unknown): string {
+  return String((error as { stderr?: string }).stderr || (error as Error).message).trim();
 }
 
 // A copy-on-write clone costs no disk where the filesystem supports it, and unlike a symlink the agent's

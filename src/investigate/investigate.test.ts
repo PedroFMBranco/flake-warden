@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -289,4 +289,29 @@ test('an agent turn of unknown cost leaves the total unknown instead of counting
   assert.equal(inv.attempts[0].costUsd, null);
   assert.equal(inv.costUsd, null);
   assert.match(renderHandoff(inv), /Spent [\d.]+ min and an unknown amount over 1 attempt/);
+});
+
+test('an agent that damages the snapshot git dir ends in a handoff that says so, never in "no change"', async () => {
+  // Our own temporary folder, so the agent finds only this investigation's snapshot.
+  const tmp = mkdtempSync(join(tmpdir(), 'fw-tmp-'));
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  try {
+    const agent = scriptedAgent([
+      (cwd) => {
+        writeFileSync(join(cwd, 'test', 'a.test.ts'), 'it("saves an order", async () => { await repo.save(order); })\n');
+        for (const name of readdirSync(tmp).filter((n) => n.startsWith('flake-warden-git-'))) rmSync(join(tmp, name, 'objects'), { recursive: true, force: true });
+        return json(fixReport);
+      },
+    ]);
+    const inv = await investigate({ repoDir: repo, testId: TEST, runs: 50, maxAttempts: 3, agent, repro: fakeRepro(testFixed) });
+    assert.equal(inv.outcome, 'handoff');
+    assert.equal(inv.attempts.length, 1);
+    assert.match(inv.handoffReason, /could not diff the workspace against its baseline snapshot/);
+    assert.equal(inv.patch, null);
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

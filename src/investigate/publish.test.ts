@@ -20,7 +20,7 @@ function fixPatch(): string {
   const ws = createWorkspace(repo);
   try {
     writeFileSync(join(ws.dir, 'test', 'a.test.ts'), BEFORE.replace('() => {', 'async () => {').replace('  repo.save', '  await repo.save'));
-    return ws.patch();
+    return ws.diff().patch;
   } finally {
     ws.dispose();
     rmSync(repo, { recursive: true, force: true });

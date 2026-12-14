@@ -1,7 +1,7 @@
 import type { Failure } from '../observation.ts';
-import type { AgentRunner } from './agent.ts';
+import type { AgentRunner, AgentTurn } from './agent.ts';
 import { mergeRepro, type Repro, type ReproResult } from './repro.ts';
-import { createWorkspace, type Workspace } from './workspace.ts';
+import { createWorkspace, type Workspace, type WorkspaceDiff } from './workspace.ts';
 
 export type Outcome = 'fix-test' | 'fix-product' | 'handoff';
 export type Where = 'test' | 'product' | 'both';
@@ -119,27 +119,24 @@ async function run(options: InvestigateOptions, ws: Workspace, file: string, sta
     const turn = await options.agent.run(prompt, { cwd: ws.dir, ...(session ? { resume: session } : {}) });
     session = turn.sessionId || session;
     const report = parseReport(turn.text);
-    const changedFiles = ws.changedFiles();
-    const attempt: Attempt = {
-      index,
-      verified: false,
-      reason: '',
-      changedFiles,
-      targetFailures: null,
-      regressions: [],
-      costUsd: turn.costUsd,
-      deniedTools: turn.deniedTools,
-      report,
-    };
+    let changed: WorkspaceDiff;
+    try {
+      changed = ws.diff();
+    } catch (error) {
+      attempts.push({ ...blankAttempt(index, turn, report), reason: (error as Error).message });
+      return result('handoff', null, (error as Error).message, null);
+    }
+    const { files: changedFiles, patch } = changed;
+    const attempt: Attempt = { ...blankAttempt(index, turn, report), changedFiles };
     attempts.push(attempt);
 
     if (turn.error) {
       attempt.reason = `agent error: ${turn.error}`;
-      return result('handoff', null, attempt.reason, changedFiles.length ? ws.patch() : null);
+      return result('handoff', null, attempt.reason, patch || null);
     }
     if (report?.outcome === 'handoff') {
       attempt.reason = 'the agent handed off';
-      return result('handoff', null, report.summary || attempt.reason, changedFiles.length ? ws.patch() : null);
+      return result('handoff', null, report.summary || attempt.reason, patch || null);
     }
     if (changedFiles.length === 0) {
       attempt.reason = 'the agent changed no files';
@@ -147,7 +144,6 @@ async function run(options: InvestigateOptions, ws: Workspace, file: string, sta
       continue;
     }
 
-    const patch = ws.patch();
     const weakened = weakening(patch);
     if (weakened.length) {
       attempt.reason = `the change weakens the test instead of fixing it: ${weakened.join('; ')}`;
@@ -176,7 +172,19 @@ async function run(options: InvestigateOptions, ws: Workspace, file: string, sta
     prompt = feedback(attempt.reason);
   }
   const last = attempts.at(-1);
-  return result('handoff', null, `no verified fix after ${options.maxAttempts} attempts; last: ${last?.reason ?? 'none'}`, ws.patch() || null);
+  return result('handoff', null, `no verified fix after ${options.maxAttempts} attempts; last: ${last?.reason ?? 'none'}`, lastPatch(ws));
+}
+
+function lastPatch(ws: Workspace): string | null {
+  try {
+    return ws.diff().patch || null;
+  } catch {
+    return null;
+  }
+}
+
+function blankAttempt(index: number, turn: AgentTurn, report: AgentReport | null): Attempt {
+  return { index, verified: false, reason: '', changedFiles: [], targetFailures: null, regressions: [], costUsd: turn.costUsd, deniedTools: turn.deniedTools, report };
 }
 
 const TEST_PATH = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
