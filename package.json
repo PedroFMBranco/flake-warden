@@ -24,5 +24,8 @@
   },
   "bin": {
     "flake-warden": "src/cli.ts"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
   }
 }
