@@ -55,14 +55,14 @@ The threshold assumes a window of a few weeks of CI, not 10 runs. On the demo su
 
 The workflow uploads the JUnit report as an artifact named `flake-warden-<attempt>-<job>`, so the attempt number comes from the name. Job wall time comes from `GET /runs/{id}/attempts/{n}/jobs`. When the job has a display `name:`, the reader falls back to the span of all jobs in that attempt. Jobs in a matrix share one job id, so their artifact names collide. A matrix job needs its matrix values in the artifact name, which the reader does not parse yet.
 
-Two assumptions are not yet checked against live GitHub:
+Two assumptions about GitHub were open until `scan` (below) read live public repositories:
 
-- A failed attempt's artifact is still listed on the run after a re-run. Re-run flips and hours lost depend on it. The REST docs don't say. A read-only look at public re-runs on nodejs/node found none whose first attempt had run any jobs, so it settled nothing. If the assumption is wrong, a re-run hides the failure that caused it.
-- The artifact download works with a bearer token. The endpoint answers with a redirect to a short-lived URL, and the reader relies on `fetch` following it.
+- A failed attempt's artifact is still listed on the run after a re-run. Re-run flips and hours lost depend on it. The REST docs don't say. On containerd/containerd the same artifact name is listed once per attempt, so the assumption holds.
+- The artifact download works with a bearer token. The endpoint answers with a redirect to a short-lived URL. `scan` downloaded artifacts this way on containerd/containerd, sending the token to the API host only and nothing to the storage host.
 
 Plain JUnit XML has no run order and no start times. The pattern miner in M4 needs both, so the demo workflow also runs `scripts/run-order-reporter.ts` and uploads its `order.json` next to the JUnit file. The detector does not read it.
 
-The reader has been tested only against responses shaped like the REST docs, and against a real Vitest report zipped locally. It has not run against live GitHub, and `.github/workflows/ci.yml` has never run.
+The detector's own reader (`src/sources/github.ts`) has been tested only against responses shaped like the REST docs, and against a real Vitest report zipped locally. `scan` uses its own read-only client, so the two facts above come from that client, not from the reader. The reader, the writer and `.github/workflows/ci.yml` have still never run against live GitHub.
 
 ## Configuration
 
@@ -185,6 +185,31 @@ Before any of this is switched on, take a baseline of four weeks from existing C
 
 On the demo suite, the eval scores each planted test on three questions. Did the pattern miner find the expected signal? Did the agent's outcome match one of the acceptable outcomes in `eval/manifest.json`? Did the fix land in the right place? One planted bug is in the product code, not in the test. Patching that test to pass would hide a real bug, so the only acceptable outcomes there are a product fix or a handoff.
 
+## Scanning any repository
+
+`scan` previews what flake-warden would find on a repository that has not installed it. It reads only what GitHub Actions keeps for every run, and it sends only GET requests. It cannot run the pattern miner, which needs run order, or the investigator, which would run someone else's code.
+
+**Job flips.** The run list is read one UTC day per query, because the API returns at most 1000 runs for one query. A day with more runs is read only for its newest 1000, and a note says so. `total_count` never reads above 2500, which the docs do not say. For each run with `run_attempt` above 1, scan lists the jobs of every attempt. "Re-run failed jobs" lists every job in the new attempt with a new id, but a job that did not run again keeps the start and end times of the attempt it came from, so only a job with new timestamps counts as run in that attempt. A job flipped when it failed (`failure` or `timed_out`, not `cancelled`) in one attempt and succeeded in a later attempt of the same run. Re-run time is the job's own wall time for each failed execution that a later attempt ran again, so fail, fail, pass is one flip that charges both failures.
+
+An attempt that lists no jobs gets one more request for its conclusion. `action_required` means a fork's pull request waited for a maintainer's approval, which is not a re-run, so it is counted apart and does not use up `--max-reruns`. On apache/airflow 204 of 214 re-run runs examined were such waits, and on nodejs/node 81 of 84. Any other empty attempt counts as missing data. Jobs are fetched only for re-run runs, so a job's failure count covers those runs, not the whole window.
+
+**Tests, best effort.** For each run with a flip, scan lists the artifacts whose name suggests test results (junit, test-results, test-report, surefire, xunit). An artifact's attempt comes from its name when the name carries it, else from its upload time when that falls inside one attempt's jobs; otherwise it is not downloaded and a note counts it. Its job is the one job whose name holds every non-generic word of the artifact's name, or the one job running at upload time. A test that failed in one attempt and passed in a later attempt of the same job is a candidate: high confidence when both attempts came from names, medium when they came from upload times, low when either result has no job.
+
+For a flipped job that no JUnit from the same job covers, scan reads the end of the failed job's log and looks for one runner's failed-test lines: Vitest, Jest, pytest, Go and gotestsum, Ginkgo, and Maven surefire. A log match is at most medium confidence, because the log shows the test failed and the job passed later, not the re-run's own result for that test.
+
+**Limits.** Requests are serial, as GitHub's REST best practices ask. A 502, 503, 504 or dropped connection is retried twice. The client stops at the call budget (`--max-calls`, default 1500), when `x-ratelimit-remaining` falls to a reserve, or when GitHub refuses for its rate limit, and the scan ends with what it has and a note. Without a token GitHub allows 60 requests an hour and refuses log and artifact downloads, so only job flips are found. Every response body is cached under `out/scan-cache/<owner>/<repo>/`, cut to the fields scan reads; the cache is a snapshot until `--no-cache` or the folder is deleted.
+
+**What it found.** Read-only runs over 14 days, measured from an empty cache on 2026-12-14:
+
+| Repository | Runs read | Job flips | Lost to re-runs | Requests |
+|---|---|---|---|---|
+| vitejs/vite | 2741 | 21 in 19 runs | 1.3 h | 125 |
+| containerd/containerd | 1598 | 131 in 50 runs | 39.0 h | 233 |
+| apache/airflow | 3000 (back to Dec 11 only) | 6 in 2 runs | 3.6 h | about 700 |
+| home-assistant/core | 3000 (back to Dec 11 only) | 0 | 0 | 33 |
+
+On vite, seven of the Windows job's flips trace to one HMR test, found in the job logs. On airflow the flipped jobs' logs end with a lost EC2 spot instance, so scan names no test, which is the right answer. A gate job that only reports other jobs' results, such as airflow's "CI passed", still counts as a flip.
+
 ## Milestones
 
 | | Milestone | State |
@@ -195,3 +220,4 @@ On the demo suite, the eval scores each planted test on three questions. Did the
 | M3 | Quarantine through `.flaky/quarantine.yml`, changed only by pull request | done, dry runs only |
 | M4 | Pattern miner and investigator agent, with fix or handoff | done |
 | M5 | Eval run on the demo suite, results published per cause | done, see [eval/results](../eval/results/README.md) |
+| M6 | `scan`: preview re-run flips and flaky test candidates on any public repository | done, run read-only on six public repositories |

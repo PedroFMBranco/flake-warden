@@ -44,8 +44,11 @@ Each command reads history from a census (`--history out/history.jsonl`) or from
 | `flake-warden quarantine` | Proposes quarantine additions and removals as a pull request | quarantine |
 | `flake-warden mine` | Compares failed and passed runs of each flaky test and reports what separates them | observe |
 | `flake-warden investigate --test "<id>"` | Lets an agent fix one test, verified by re-runs, and opens a draft pull request, or hands it off on the test's issue | investigate |
+| `flake-warden scan owner/repo` | Previews re-run flips, the hours they cost and the tests behind them on any public repository, read-only, with nothing installed there | observe |
 
 Run `node src/cli.ts <command>` with no options to see its flags. `report` is a dry run unless given a token, and `quarantine` and `investigate` unless also given `--live`; a dry run writes every action as files under `out/github/`. `investigate` runs code the agent wrote, so run it in a disposable runner with no secrets, such as a CI job or a container.
+
+`scan` needs nothing in the target repository. It reads the last `--days` (default 30) of GitHub Actions history and finds jobs that failed and then passed on a re-run of the same run, which tests the same commit. It reports the hours those re-runs cost and, where a JUnit artifact or the failed job's log names them, the tests behind each flip. Each test says how it was found (`junit` or `log:<runner>`) and how sure that is. It sends only GET requests, at most `--max-calls` (default 1500). Without `GITHUB_TOKEN`, GitHub allows 60 requests an hour and refuses artifact and log downloads, so only job flips are found. Responses are cached under `out/scan-cache/`; use `--no-cache` to see runs that finished since. `--json` prints the full result. On vitejs/vite over 14 days it found 21 job flips costing 1.3 hours, most of them one HMR test on Windows.
 
 The level and the kill switch live in `.flaky/config.yml` in the target repository. The demo workflow in `.github/workflows/ci.yml` shows the setup: it uploads JUnit and run-order reports as `flake-warden-<attempt>-<job>` artifacts and runs `gate` after the tests.
 
@@ -73,7 +76,7 @@ open out/report.html
 
 ## Status
 
-Every milestone in [docs/design.md](docs/design.md) is built. Nothing has run against live GitHub yet: the GitHub reader and writer were tested against responses shaped like the REST docs, and the workflow file has never run.
+Every milestone in [docs/design.md](docs/design.md) is built. `scan` has run read-only against six public repositories. The detector's GitHub reader and the writer were tested only against responses shaped like the REST docs, and the workflow file has never run.
 
 ## License
 
