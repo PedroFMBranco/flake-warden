@@ -29,14 +29,7 @@ jobs:
       - run: npm run census -- --include-broken || echo "census checks failed on this run"
       - run: test -s out/history.jsonl
       - run: npm run report:html
-      - name: Assemble site
-        run: |
-          mkdir -p _site_src/eval
-          cp README.md LICENSE _site_src/
-          cp -r docs _site_src/docs
-          for d in eval/results*/; do mkdir -p "_site_src/$d" && cp "$d/README.md" "_site_src/$d"; done
-          cp out/report.html _site_src/report.html
-          printf 'title: flake-warden\ndescription: Finds flaky tests in GitHub Actions and helps fix them\ntheme: jekyll-theme-primer\n' > _site_src/_config.yml
+      - run: scripts/assemble-site.sh
       - uses: actions/configure-pages@v5
       - uses: actions/jekyll-build-pages@v1
         with:

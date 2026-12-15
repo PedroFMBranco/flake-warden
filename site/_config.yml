@@ -1,0 +1,9 @@
+title: flake-warden
+description: Finds flaky tests in GitHub Actions and helps fix them
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+defaults:
+  - scope: { path: "" }
+    values: { layout: default }

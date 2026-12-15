@@ -1,0 +1,153 @@
+---
+layout: null
+---
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flake-warden: find flaky tests in GitHub Actions and fix them</title>
+<meta name="description" content="flake-warden finds flaky tests in GitHub Actions, works out why they fail from the run history, and has an agent open a draft fix that passed 50 runs, or hand the test to a person with everything it learned.">
+<meta property="og:title" content="flake-warden">
+<meta property="og:description" content="Find flaky tests in GitHub Actions and fix them, with a human in charge.">
+<meta property="og:image" content="https://flake-warden.coldlabs.app/docs/report-screenshot.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='5' width='3' height='6' rx='1' fill='%23a1a1a6'/%3E%3Crect x='6.5' y='1' width='3' height='14' rx='1' fill='%23d0392b'/%3E%3Crect x='12' y='5' width='3' height='6' rx='1' fill='%23a1a1a6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+{% include bar.html %}
+
+<header class="hero">
+  <div class="wrap">
+    <div>
+      <p class="eyebrow">Open source &middot; MIT &middot; GitHub Actions</p>
+      <h1>Find the flaky tests in your CI. Fix them with evidence.</h1>
+      <p class="lede">flake-warden reads your GitHub Actions history and finds the tests that fail and pass on the same commit. It works out why from the run history, then an agent opens a <b>draft fix that passed 50 runs</b>. When it can't prove a fix, it <b>hands the test to a person</b> with everything it learned.</p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/PedroFMBranco/flake-warden">View on GitHub</a>
+        <a class="btn" href="/report.html">See a sample report</a>
+        <a class="btn" href="/docs/design.html">Read the design</a>
+      </div>
+    </div>
+    <figure class="runs" aria-label="The same test across 50 runs, before and after the fix">
+      <div class="run">
+        <div class="run-head"><b>orders &rsaquo; cancels a placed order</b><span class="rate bad">13 of 50 failed</span></div>
+        <svg viewBox="0 0 596 32" role="img" aria-label="50 runs, 13 failed"><rect x="0" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="12" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="24" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="36" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="48" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="60" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="72" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="84" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="96" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="108" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="120" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="132" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="144" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="156" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="168" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="180" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="192" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="204" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="216" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="228" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="240" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="252" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="264" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="276" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="288" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="300" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="312" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="324" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="336" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="348" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="360" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="372" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="384" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="396" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="408" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="420" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="432" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="444" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="456" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="468" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="480" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="492" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="504" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="516" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="528" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="540" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="552" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="564" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="576" y="0" width="8" height="32" rx="1.5" class="f"/><rect x="588" y="0" width="8" height="32" rx="1.5" class="f"/></svg>
+      </div>
+      <div class="run">
+        <div class="run-head"><b>After the agent's fix</b><span class="rate good">50 of 50 passed</span></div>
+        <svg viewBox="0 0 596 32" role="img" aria-label="50 runs, all passed"><rect x="0" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="12" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="24" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="36" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="48" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="60" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="72" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="84" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="96" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="108" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="120" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="132" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="144" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="156" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="168" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="180" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="192" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="204" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="216" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="228" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="240" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="252" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="264" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="276" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="288" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="300" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="312" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="324" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="336" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="348" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="360" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="372" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="384" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="396" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="408" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="420" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="432" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="444" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="456" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="468" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="480" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="492" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="504" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="516" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="528" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="540" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="552" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="564" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="576" y="8" width="8" height="16" rx="1.5" class="p"/><rect x="588" y="8" width="8" height="16" rx="1.5" class="p"/></svg>
+      </div>
+      <figcaption>Real runs from the demo suite. The miner found it fails only when no earlier test had saved an order for that customer. The agent's fix has the test create its own order.</figcaption>
+    </figure>
+  </div>
+</header>
+
+<main>
+<section id="trust">
+  <div class="wrap">
+    <h2>It earns trust one step at a time</h2>
+    <p class="intro">Each repository picks how far it goes in <code>.flaky/config.yml</code>. One setting turns it off.</p>
+    <div class="ladder">
+      <div class="step">
+        <span class="n">1</span>
+        <h3>Observe <small>no AI</small></h3>
+        <p>Finds flaky and broken tests, opens one issue per test, and reports the hours your team loses to re-runs each week.</p>
+      </div>
+      <div class="step">
+        <span class="n">2</span>
+        <h3>Quarantine</h3>
+        <p>Proposes quarantining a flaky test in a pull request a person merges. The test still runs, but its failure stops blocking.</p>
+      </div>
+      <div class="step">
+        <span class="n">3</span>
+        <h3>Investigate</h3>
+        <p>An agent finds the cause and opens a draft fix, verified by at least 50 passing runs, or hands the test to a person on its issue.</p>
+      </div>
+    </div>
+    <ul class="never">
+      <li>Never merges anything</li>
+      <li>Never deletes or skips a test</li>
+      <li>Never touches CI config</li>
+    </ul>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="intro">Plain code does everything it can before the agent starts, so the agent spends its budget on the hard part.</p>
+    <ol class="flow">
+      <li><b>Detect</b><span>A test that failed and passed on the same commit at least twice is flaky. One that fails every run is broken.</span></li>
+      <li><b>Mine</b><span>Compares failed and passed runs: the test that ran before, duration, the clock, position in the file.</span><span class="ai">no AI</span></li>
+      <li><b>Investigate</b><span>The agent reproduces the failure under that pattern, or works from the stack traces when there is none.</span></li>
+      <li><b>Verify</b><span>A fix counts only if it passes 50 runs, then passes again in a fresh copy of the repository.</span><span class="ai">no AI</span></li>
+      <li><b>Hand over</b><span>A draft pull request with the evidence, or a handoff with the repro, every attempt and the hypotheses left.</span></li>
+    </ol>
+  </div>
+</section>
+
+<section id="results">
+  <div class="wrap">
+    <h2>Results</h2>
+    <p class="intro">Measured on real runs. Each card links to the full results and how they were produced.</p>
+    <div class="results">
+      <div class="card">
+        <h3>Eval on the demo suite</h3>
+        <p class="sub">Six planted flakes, one per common cause</p>
+        <div class="big"><b>6 of 6</b><span>on each of 3 runs</span></div>
+        <p>Five test fixes and one correct handoff each run. The handoff is the race in product code, where the right fix needs a design decision.</p>
+        <p class="muted num">About $0.28 and 3 to 4 minutes per run, with Claude Sonnet.</p>
+        <a class="more" href="/eval/results/">Read the eval results</a>
+      </div>
+      <div class="card">
+        <h3>Scans of public repositories</h3>
+        <p class="sub">Read-only, last 14 days, measured 2026-12-14. Nothing installed in the repository.</p>
+        <table>
+          <thead><tr><th>Repository</th><th class="r">Runs read</th><th class="r">Re-run flips</th><th class="r">Lost to re-runs</th></tr></thead>
+          <tbody>
+            <tr><td><a href="https://github.com/containerd/containerd">containerd/containerd</a></td><td class="r">1598</td><td class="r">131</td><td class="r">39.0 h</td></tr>
+            <tr><td><a href="https://github.com/apache/airflow">apache/airflow</a></td><td class="r">3000</td><td class="r">6</td><td class="r">3.6 h</td></tr>
+            <tr><td><a href="https://github.com/vitejs/vite">vitejs/vite</a></td><td class="r">2741</td><td class="r">21</td><td class="r">1.3 h</td></tr>
+            <tr><td><a href="https://github.com/home-assistant/core">home-assistant/core</a></td><td class="r">3000</td><td class="r">0</td><td class="r">0 h</td></tr>
+          </tbody>
+        </table>
+        <p class="muted" style="margin-top:14px;font-size:14px">A flip is a job that failed and then passed on a re-run of the same commit. On vite, seven of them trace to one HMR test on Windows, named from the job logs. <a href="/docs/design.html#scanning-any-repository">How scan works</a>.</p>
+      </div>
+    </div>
+    <a class="shot" href="/report.html"><img src="/docs/report-screenshot.png" alt="The HTML report for a 50-run census of the demo suite" loading="lazy"></a>
+    <p class="shot-cap">The report flake-warden builds from a 50-run census: every flaky test, its fail rate, its last runs and the signal the miner found. <a href="/report.html">Open the full report</a>.</p>
+  </div>
+</section>
+
+<section id="try">
+  <div class="wrap">
+    <h2>Try it</h2>
+    <p class="intro">Node 24. No build step.</p>
+    <div class="try">
+      <div>
+        <h3>On the demo suite</h3>
+        <p>Runs the planted flakes 50 times and builds the report.</p>
+<pre><code>git clone https://github.com/PedroFMBranco/flake-warden
+cd flake-warden && npm install
+npm run census -- --include-broken
+npm run report:html && open out/report.html</code></pre>
+      </div>
+      <div>
+        <h3>On any public repository</h3>
+        <p>Previews re-run flips and the tests behind them. GET requests only.</p>
+<pre><code>GITHUB_TOKEN=$(gh auth token) \
+  node src/cli.ts scan vitejs/vite --days 14
+
+# or paste a repository into a local page
+node src/cli.ts serve</code></pre>
+      </div>
+    </div>
+    <p class="muted" style="margin:8px 0 0;font-size:14.5px">All commands, the GitHub setup and the levels are in the <a href="/guide.html">guide</a>.</p>
+  </div>
+</section>
+</main>
+
+{% include foot.html %}
+</body>
+</html>

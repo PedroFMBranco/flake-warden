@@ -90,7 +90,7 @@ A preview reads less than the CLI: 14 days by default and at most 30, 600 reques
 
 ## Status
 
-Every milestone in [docs/design.md](docs/design.md) is built. `scan` has run read-only against six public repositories. The detector's GitHub reader and the writer were tested only against responses shaped like the REST docs, and the workflow file has never run.
+Every milestone in [docs/design.md](docs/design.md) is built. `scan` has run read-only against six public repositories. The detector's GitHub reader and the writer were tested only against responses shaped like the REST docs. `.github/workflows/ci.yml` first ran on GitHub on 2026-12-15: the tool job passed, and the demo job uploaded its results and ran the gate, which failed it as designed because the planted flakes are never quarantined.
 
 ## License
 

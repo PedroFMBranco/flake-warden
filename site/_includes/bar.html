@@ -1,0 +1,12 @@
+<div class="bar">
+  <div class="wrap">
+    <a class="brand" href="/"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="5" width="3" height="6" rx="1" fill="var(--pass)"/><rect x="6.5" y="1" width="3" height="14" rx="1" fill="var(--fail)"/><rect x="12" y="5" width="3" height="6" rx="1" fill="var(--pass)"/></svg>flake-warden</a>
+    <nav>
+      <a href="/guide.html"{% if page.url == "/guide.html" %} aria-current="page"{% endif %}>Guide</a>
+      <a href="/docs/design.html"{% if page.url == "/docs/design.html" %} aria-current="page"{% endif %}>Design</a>
+      <a class="wide" href="/eval/results/"{% if page.url contains "/eval/" %} aria-current="page"{% endif %}>Eval</a>
+      <a class="wide-sm" href="/report.html">Sample report</a>
+      <a href="https://github.com/PedroFMBranco/flake-warden">GitHub</a>
+    </nav>
+  </div>
+</div>

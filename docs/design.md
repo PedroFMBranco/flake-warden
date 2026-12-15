@@ -62,7 +62,7 @@ Two assumptions about GitHub were open until `scan` (below) read live public rep
 
 Plain JUnit XML has no run order and no start times. The pattern miner in M4 needs both, so the demo workflow also runs `scripts/run-order-reporter.ts` and uploads its `order.json` next to the JUnit file. The detector does not read it.
 
-The detector's own reader (`src/sources/github.ts`) has been tested only against responses shaped like the REST docs, and against a real Vitest report zipped locally. `scan` uses its own read-only client, so the two facts above come from that client, not from the reader. The reader, the writer and `.github/workflows/ci.yml` have still never run against live GitHub.
+The detector's own reader (`src/sources/github.ts`) has been tested only against responses shaped like the REST docs, and against a real Vitest report zipped locally. `scan` uses its own read-only client, so the two facts above come from that client, not from the reader. The reader and the writer have still never run against live GitHub. `.github/workflows/ci.yml` first ran on GitHub on 2026-12-15: the demo job uploaded its `flake-warden-1-demo` artifact and ran the gate, which failed the job as designed because the planted flakes are never quarantined.
 
 ## Configuration
 
