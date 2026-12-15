@@ -8,7 +8,7 @@ flake-warden finds flaky tests in GitHub Actions and helps fix them. It earns tr
 
 It never merges anything, never deletes or skips a test, and never touches CI config.
 
-The docs are at https://flake-warden.coldlabs.app, with a sample report on the demo suite at https://flake-warden.coldlabs.app/report.html.
+The docs are at [flake-warden.coldlabs.app](https://flake-warden.coldlabs.app), with a [sample report on the demo suite](https://flake-warden.coldlabs.app/report.html).
 
 ## Results
 
