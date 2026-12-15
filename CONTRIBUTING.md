@@ -25,7 +25,9 @@ npm run check:demo
 
 This needs Node 24 or later. Don't run `npm run eval` for a pull request: it calls Claude Code and costs money.
 
-4. Say in the pull request what changed and why.
+4. Write each commit subject as `type(scope): summary`, at most 72 characters, for example `fix(scan): retry a dropped connection`. The types are `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `style`, `build`, `ci`, `chore` and `revert`. The scope is optional and names the command or area, such as `detect`, `scan` or `site`. CI checks every subject in the pull request; run `npm run check:commits` to check yours first.
+
+5. Say in the pull request what changed and why.
 
 By contributing, you agree that your work is released under this repository's license (MIT, see [LICENSE](LICENSE)).
 

@@ -15,6 +15,7 @@
     "check:detector": "node scripts/check-detector.ts",
     "check:miner": "node scripts/check-miner.ts",
     "check:demo": "node scripts/check-demo-words.ts",
+    "check:commits": "node scripts/check-commits.ts",
     "smoke:investigate": "node scripts/smoke-investigate.ts",
     "typecheck": "tsc --noEmit",
     "fw": "node src/cli.ts",
