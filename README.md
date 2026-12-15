@@ -8,6 +8,8 @@ flake-warden finds flaky tests in GitHub Actions and helps fix them. It earns tr
 
 It never merges anything, never deletes or skips a test, and never touches CI config.
 
+The docs are at https://flake-warden.coldlabs.app, with a sample report on the demo suite at https://flake-warden.coldlabs.app/report.html.
+
 ## Results
 
 Three eval runs on the demo suite at the same commit, model Sonnet. Each fix had to pass at least 50 runs of its test file in the agent's workspace and again in a fresh copy, and was then confirmed on 200 more:
