@@ -92,6 +92,10 @@ A preview reads less than the CLI: 14 days by default and at most 30, 600 reques
 
 Every milestone in [docs/design.md](docs/design.md) is built. `scan` has run read-only against six public repositories. The detector's GitHub reader and the writer were tested only against responses shaped like the REST docs. `.github/workflows/ci.yml` first ran on GitHub on 2026-12-15: the tool job passed, and the demo job uploaded its results and ran the gate, which failed it as designed because the planted flakes are never quarantined.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately from the repository's Security tab.
+
 ## License
 
 MIT
